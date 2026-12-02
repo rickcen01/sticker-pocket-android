@@ -1,0 +1,65 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <queries>
+        <package android:name="moe.shizuku.privileged.api"/>
+        <package android:name="com.ss.android.ugc.aweme"/>
+    </queries>
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/pocket_icon"
+        android:label="@string/app_name"
+        android:theme="@style/PocketTheme">
+        <provider android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku" android:exported="true"
+            android:enabled="true" android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
+        <activity android:name=".ShizukuImportActivity" android:exported="false"/>
+        <activity android:name=".UpdateActivity" android:exported="false"/>
+        <activity android:name=".KeyboardSetupActivity" android:exported="false"
+            android:taskAffinity="com.stickerpocket.app.quicksettings" android:excludeFromRecents="true"/>
+        <service android:name=".PocketIme" android:label="表情口袋图片键盘"
+            android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true">
+            <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/pocket_ime"/>
+        </service>
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".ReceiveActivity" android:exported="true" android:label="收藏到表情口袋">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".CollectorService" android:label="表情口袋悬浮收藏"
+            android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/collector_service"/>
+        </service>
+        <service android:name=".DouyinAttachmentService" android:label="表情口袋 · 抖音附件"
+            android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/douyin_attachment"/>
+        </service>
+        <provider android:name=".StickerProvider" android:authorities="${applicationId}.stickers"
+            android:exported="false" android:grantUriPermissions="true"/>
+        <provider android:name=".UpdateProvider" android:authorities="${applicationId}.updates"
+            android:exported="false" android:grantUriPermissions="true"/>
+    </application>
+</manifest>

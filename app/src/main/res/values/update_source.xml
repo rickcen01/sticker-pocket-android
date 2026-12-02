@@ -1,0 +1,3 @@
+<resources>
+    <string name="default_update_source" translatable="false">https://raw.githubusercontent.com/rickcen01/sticker-pocket-android/main/dist/android-update.json</string>
+</resources>

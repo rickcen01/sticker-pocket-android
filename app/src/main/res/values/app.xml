@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">表情口袋</string>
+    <string name="douyin_attachment_description">点选悬浮收藏中的图片后，识别当前抖音聊天的附件按钮，进入原件的专辑、选中一张并代点发送。请先确认聊天对象。可单独关闭本服务。</string>
+    <string name="collector_description">在聊天界面显示可拖动的表情收藏夹。点选后可将 GIF 或图片交给支持图片的当前输入框。Android 13 及以上可配合普通键盘使用图片剪贴板。可在系统设置关闭。</string>
+    <style name="PocketTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#5743B4</item>
+        <item name="android:windowBackground">#FAF7F2</item>
+        <item name="android:statusBarColor">#FAF7F2</item>
+        <item name="android:navigationBarColor">#FAF7F2</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

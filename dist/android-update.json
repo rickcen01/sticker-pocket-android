@@ -1,0 +1,9 @@
+{
+  "version": "1.4.0",
+  "notes": "新增多帧 GIF 识别、最近时间筛选和跨页批量收藏。新增应用内软件更新。",
+  "android": {
+    "versionCode": 7,
+    "sha256": "53a38a97515a5856db5838423506d0059ef00ba207b656b796def18079aab8d8",
+    "url": "1.4.0/StickerPocket.apk"
+  }
+}
