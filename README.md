@@ -2,9 +2,9 @@
 
 Android 8.0 及以上的原件表情收藏夹。文件保存在本机，GIF 的帧、透明度和播放速度随原文件保留。
 
-**[下载表情口袋 1.5.0 APK（GitHub）](https://raw.githubusercontent.com/rickcen01/sticker-pocket-android/main/dist/1.5.0/StickerPocket.apk)** · **[GitLab 备用下载](https://gitlab.com/rickcen01/sticker-pocket-android/-/raw/main/dist/1.5.0/StickerPocket.apk)**
+**[从 GitLab 下载表情口袋 1.5.1 APK](https://gitlab.com/rickcen01/sticker-pocket-android/-/raw/main/dist/1.5.1/StickerPocket.apk)**
 
-在新手机上打开任一下载链接，安装后即可从相册、授权文件夹或系统分享菜单收藏原件。已有 1.4.0 的手机可在「帮助 → 软件更新」中升级。
+在新手机上打开下载链接，安装后即可从相册、授权文件夹或系统分享菜单收藏原件。已有 1.4.0 或 1.5.0 的手机可直接用新版 APK 覆盖安装，也可在「帮助 → 软件更新」中升级。
 
 ## 找到刚看过的 GIF
 
@@ -26,7 +26,7 @@ Android 8.0 及以上的原件表情收藏夹。文件保存在本机，GIF 的�
 
 打开「帮助 → 软件更新」，点「检查更新」。有新版时可以下载并验证，再打开系统安装确认。更新器核对 APK 的 SHA-256、包名、签名和递增版本号。首次安装或更新时，Android 可能要求允许当前来源安装应用。
 
-默认使用 GitHub 更新清单。GitHub 访问慢时，把 GitLab 清单地址填入更新页，点「保存更新源」。两站提供相同的签名 APK。[GitHub 清单](https://raw.githubusercontent.com/rickcen01/sticker-pocket-android/main/dist/android-update.json) · [GitLab 清单](https://gitlab.com/rickcen01/sticker-pocket-android/-/raw/main/dist/android-update.json)
+从 1.5.1 起，手机默认从 GitLab 检查更新并下载签名 APK。首次打开新版更新页会将旧的官方 GitHub 默认地址切换到 GitLab，其他自定义地址会保留。使用旧版时也可以把 GitLab 清单地址填入更新页，点「保存更新源」。[GitLab 更新清单](https://gitlab.com/rickcen01/sticker-pocket-android/-/raw/main/dist/android-update.json)
 
 ## Shizuku 源码和依赖
 

@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -29,6 +30,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class UpdateActivity extends Activity {
+    private static final String PREVIOUS_DEFAULT =
+            "https://raw.githubusercontent.com/rickcen01/sticker-pocket-android/main/dist/android-update.json";
     private EditText address;
     private Button save, check, next;
     private TextView status;
@@ -39,9 +42,7 @@ public final class UpdateActivity extends Activity {
         session = (Session) getLastNonConfigurationInstance();
         if (session == null) {
             session = new Session(getApplicationContext());
-            String saved = getSharedPreferences("software-update", MODE_PRIVATE)
-                    .getString("source", getString(R.string.default_update_source));
-            session.source = state == null ? saved : state.getString("source", saved);
+            session.source = restoreSource(state);
         }
         session.host = this;
         setTitle("软件更新");
@@ -95,6 +96,19 @@ public final class UpdateActivity extends Activity {
     }
 
     private LinearLayout.LayoutParams gap(int size) { return PocketUi.gap(this, -1, -2, size); }
+
+    private String restoreSource(Bundle state) {
+        SharedPreferences prefs = getSharedPreferences("software-update", MODE_PRIVATE);
+        String defaultSource = getString(R.string.default_update_source);
+        String saved = prefs.getString("source", defaultSource);
+        String displayed = state == null ? saved : state.getString("source", saved);
+        if (prefs.getBoolean("gitlabDefaultMigrated", false)) return displayed;
+
+        SharedPreferences.Editor migration = prefs.edit().putBoolean("gitlabDefaultMigrated", true);
+        if (PREVIOUS_DEFAULT.equals(saved)) migration.remove("source");
+        migration.apply();
+        return PREVIOUS_DEFAULT.equals(displayed) ? defaultSource : displayed;
+    }
 
     private void saveSource() {
         try {

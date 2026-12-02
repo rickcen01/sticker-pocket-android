@@ -1,0 +1,9 @@
+{
+  "version": "1.5.1",
+  "notes": "默认从 GitLab 检查更新和下载 APK；升级会迁移旧的官方更新地址，保留其他自定义地址。",
+  "android": {
+    "versionCode": 9,
+    "sha256": "c3c38ea1af8ecc027d682214a66f4e11639cb46b3b017c613fc72d8194c1315a",
+    "url": "StickerPocket.apk"
+  }
+}
