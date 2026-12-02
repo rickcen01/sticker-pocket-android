@@ -237,7 +237,7 @@ public final class MainActivity extends Activity {
 
     private void guide() {
         new AlertDialog.Builder(this).setTitle("怎样收藏 GIF 原件")
-            .setMessage("先在聊天中打开表情，让动图加载。点「查找聊天 GIF」，授权 Shizuku 后选择来源。即使文件没有 .gif 后缀，也会按文件内容识别。找到后请核对预览，再收藏。\n\n若目录中没有原件，可以用聊天附件的「分享」或「用其他应用打开」选择「收藏到表情口袋」。已保存到手机的文件可直接导入。\n\n使用 MT 管理器或 ZArchiver 时，给文件管理器单独授权 Shizuku，找到文件后也可通过系统分享收藏。")
+            .setMessage("点「查找聊天 GIF」，从本机共享图片或系统授权的文件夹查找原件。打开「只看动图」，可按最近 10 分钟、24 小时或 7 天筛选，跨页勾选后点「收藏所选」。\n\n如果表情只在聊天里，可以在来源应用选择「分享」「用其他应用打开」或先保存到手机。已启用 Shizuku 时，还可从高级来源查找微信、QQ、抖音写入的外部缓存。")
             .setNeutralButton("快发与图片键盘", (d, w) -> launch(new Intent(this, KeyboardSetupActivity.class)))
             .setNegativeButton("软件更新", (d, w) -> launch(new Intent(this, UpdateActivity.class)))
             .setPositiveButton("知道了", null).show();
@@ -245,7 +245,7 @@ public final class MainActivity extends Activity {
 
     void importMenu() {
         new AlertDialog.Builder(this).setTitle("导入原文件")
-            .setItems(new String[]{"查找聊天 GIF（Shizuku）", "只选 GIF 原件", "选择图片或 GIF"}, (d, i) -> {
+            .setItems(new String[]{"查找聊天 GIF", "只选 GIF 原件", "选择图片或 GIF"}, (d, i) -> {
                 if (i == 0) findChatGifs();
                 else pick(i == 1);
             }).show();

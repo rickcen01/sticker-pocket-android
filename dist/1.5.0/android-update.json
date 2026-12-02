@@ -1,0 +1,9 @@
+{
+  "version": "1.5.0",
+  "notes": "单 APK 支持从共享图片和授权文件夹筛选、批量收藏原始 GIF，内置 Shizuku 客户端源码库。",
+  "android": {
+    "versionCode": 8,
+    "sha256": "d895e89ef4aceacb69d10f7b3dfb3e5013402284f6d3d30559b270a619299313",
+    "url": "StickerPocket.apk"
+  }
+}

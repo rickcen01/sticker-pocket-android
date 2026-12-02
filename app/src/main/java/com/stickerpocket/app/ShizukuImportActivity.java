@@ -1,5 +1,6 @@
 package com.stickerpocket.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
@@ -11,11 +12,14 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.provider.DocumentsContract;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.text.format.Formatter;
@@ -49,8 +53,10 @@ import static com.stickerpocket.app.PocketUi.*;
 
 public final class ShizukuImportActivity extends Activity {
     private static final String MANAGER = "moe.shizuku.privileged.api";
-    private static final String[] SOURCES = {"wechat", "qq", "douyin", "downloads", "pictures"};
-    private static final String[] LABELS = {"微信", "QQ", "抖音", "下载目录", "图片目录"};
+    private static final String[] SOURCES = {"wechat", "qq", "douyin", "downloads", "pictures", "media", "tree"};
+    private static final String[] LABELS = {"微信", "QQ", "抖音", "下载目录", "图片目录", "本机共享图片", "已授权文件夹"};
+    private static final int MEDIA = 5, TREE = 6, IMAGE_PERMISSION = 783, PICK_TREE = 784, IMAGE_SETTINGS = 785;
+    private static final String FOLDER_PREF = "original_folder";
     private static final String[] TIMES = {"时间不限", "最近10分钟", "最近24小时", "最近7天"};
     private static final long[] WINDOWS_MS = {0, 600_000, 86_400_000, 604_800_000};
     private static final int PAGE_SIZE = 20;
@@ -65,11 +71,16 @@ public final class ShizukuImportActivity extends Activity {
     private Button time, previous, next, selectPage, clear, collect;
     private TextView position, outcome;
     private LinearLayout footer;
+    private LinearLayout advanced, folderActions;
+    private Button media, folder, accessOptions, showAdvanced;
+    private TextView localState;
+    private boolean leftMediaView;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         session = (Session) getLastNonConfigurationInstance();
-        if (session == null) session = new Session(getApplicationContext());
+        boolean newSession = session == null;
+        if (newSession) session = new Session(getApplicationContext());
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(PAPER);
@@ -93,6 +104,7 @@ public final class ShizukuImportActivity extends Activity {
         setContentView(root);
         session.owner = this;
         session.refresh();
+        if (newSession && LocalStickerFiles.hasMediaRead(this)) session.select(MEDIA);
         if (saved != null) list.setSelectionFromTop(saved.getInt("row"), saved.getInt("offset"));
     }
 
@@ -100,13 +112,45 @@ public final class ShizukuImportActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         pad(header, 16, 4, 16, 6);
+        localState = text(this, "", 14, MUTED, false);
+        header.addView(localState);
+        LinearLayout local = new LinearLayout(this);
+        media = button(this, "本机共享图片", PURPLE, WHITE, v -> {
+            if (LocalStickerFiles.hasMediaRead(this)) session.select(MEDIA);
+            else requestImages();
+        });
+        folder = button(this, "选择文件夹", LILAC, PURPLE, v -> {
+            if (session.tree != null && LocalStickerFiles.hasTreeRead(this, session.tree)) session.select(TREE);
+            else pickFolder();
+        });
+        local.addView(media, new LinearLayout.LayoutParams(0, -2, 1));
+        local.addView(folder, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(local, gap(this, -1, -2, 8));
+        accessOptions = button(this, "", PAPER, PURPLE, v -> {
+            if (partialImages()) requestImages();
+            else startActivityForResult(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null)), IMAGE_SETTINGS);
+        });
+        header.addView(accessOptions);
+        folderActions = new LinearLayout(this);
+        folderActions.addView(button(this, "更换文件夹", PAPER, PURPLE, v -> pickFolder()));
+        folderActions.addView(button(this, "撤回授权", PAPER, PURPLE, v -> forgetFolder()));
+        header.addView(folderActions);
+        showAdvanced = button(this, "更多来源（Shizuku）", PAPER, PURPLE, v -> {
+            session.expanded = !session.expanded;
+            render();
+        });
+        header.addView(showAdvanced, -1, -2);
+        advanced = new LinearLayout(this);
+        advanced.setOrientation(LinearLayout.VERTICAL);
+        header.addView(advanced);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(shape(this, LILAC, 16));
         pad(box, 14, 12, 14, 12);
         state = text(this, "", 15, INK, true);
         box.addView(state);
-        TextView scope = text(this, "按文件更新时间从新到旧排列。勾选要保存的 GIF，再点「收藏所选」。换页会保留选择，重新查找或更改筛选会清空选择。", 14, MUTED, false);
+        TextView scope = text(this, "已配置 Shizuku 的设备可以查找以下来源。", 14, MUTED, false);
         box.addView(scope, gap(this, -1, -2, 6));
         LinearLayout controls = new LinearLayout(this);
         allow = button(this, "授权", PURPLE, WHITE, v -> session.authorize());
@@ -115,13 +159,12 @@ public final class ShizukuImportActivity extends Activity {
         controls.addView(allow);
         controls.addView(manager);
         box.addView(controls, gap(this, -1, -2, 8));
-        header.addView(box, -1, -2);
-        header.addView(text(this, "选择来源", 17, INK, true), gap(this, -1, -2, 15));
+        advanced.addView(box, -1, -2);
         LinearLayout line = null;
-        for (int i = 0; i < SOURCES.length; i++) {
+        for (int i = 0; i < MEDIA; i++) {
             if (i == 0 || i == 3) {
                 line = new LinearLayout(this);
-                header.addView(line, gap(this, -1, -2, 5));
+                advanced.addView(line, gap(this, -1, -2, 5));
             }
             final int index = i;
             Button source = button(this, LABELS[i], WHITE, PURPLE, v -> session.select(index));
@@ -195,6 +238,26 @@ public final class ShizukuImportActivity extends Activity {
     }
 
     private void render() {
+        String help = partialImages() ? "当前仅可查找系统允许查看的部分图片。"
+                : "从手机相册或一个文件夹查找 GIF 原件。";
+        if (session.tree != null) {
+            String name = DocumentsContract.getTreeDocumentId(session.tree);
+            int split = Math.max(name.lastIndexOf('/'), name.lastIndexOf(':'));
+            if (split + 1 < name.length()) name = name.substring(split + 1);
+            help += " 已授权文件夹：" + name + "。";
+        }
+        localState.setText(help + " 结果按文件更新时间排序，换页会保留选择。");
+        folder.setText(session.tree == null ? "选择文件夹" : "已授权文件夹");
+        folderActions.setVisibility(session.tree == null ? View.GONE : View.VISIBLE);
+        for (int i = 0; i < folderActions.getChildCount(); i++) enable(folderActions.getChildAt(i), !session.collecting);
+        enable(media, !session.collecting);
+        enable(folder, !session.collecting);
+        accessOptions.setText(partialImages() ? "调整可见图片" : "打开图片权限设置");
+        accessOptions.setVisibility(partialImages() || session.mediaDenied && !LocalStickerFiles.hasMediaRead(this)
+                ? View.VISIBLE : View.GONE);
+        enable(accessOptions, !session.collecting);
+        advanced.setVisibility(session.expanded ? View.VISIBLE : View.GONE);
+        showAdvanced.setText(session.expanded ? "收起更多来源" : "更多来源（Shizuku）");
         state.setText(session.connectionText);
         allow.setVisibility(session.needsGrant ? View.VISIBLE : View.GONE);
         manager.setVisibility(session.ready ? View.GONE : View.VISIBLE);
@@ -218,7 +281,7 @@ public final class ShizukuImportActivity extends Activity {
                 + " 页 · 已选 " + session.selected.size() + " 项");
         enable(previous, !session.collecting && session.page > 0);
         enable(next, !session.collecting && session.page + 1 < pageCount);
-        boolean canSelect = session.ready && !session.collecting && !session.busy && session.token != null;
+        boolean canSelect = session.canUseSource() && !session.collecting && !session.busy && session.token != null;
         enable(selectPage, canSelect && session.pageHasUnselected());
         enable(clear, !session.collecting && !session.selected.isEmpty());
         enable(collect, canSelect && !session.selected.isEmpty());
@@ -236,9 +299,95 @@ public final class ShizukuImportActivity extends Activity {
 
     private void tell(String value) { Toast.makeText(this, value, Toast.LENGTH_LONG).show(); }
 
+    private boolean partialImages() {
+        return Build.VERSION.SDK_INT >= 34 && checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)
+                != PackageManager.PERMISSION_GRANTED && checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestImages() {
+        if (session.collecting) return;
+        String[] permissions;
+        if (Build.VERSION.SDK_INT >= 34) permissions = new String[]{Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED};
+        else if (Build.VERSION.SDK_INT >= 33) permissions = new String[]{Manifest.permission.READ_MEDIA_IMAGES};
+        else permissions = new String[]{Manifest.permission.READ_EXTERNAL_STORAGE};
+        requestPermissions(permissions, IMAGE_PERMISSION);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(code, permissions, grants);
+        if (code != IMAGE_PERMISSION) return;
+        session.mediaDenied = !LocalStickerFiles.hasMediaRead(this);
+        if (!session.mediaDenied) session.select(MEDIA);
+        else {
+            tell("未获得图片读取授权。也可以选择一个保存了 GIF 的文件夹。");
+            session.refresh();
+        }
+    }
+
+    private void pickFolder() {
+        if (session.collecting) return;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if (session.tree != null) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, session.tree);
+        try { startActivityForResult(intent, PICK_TREE); }
+        catch (android.content.ActivityNotFoundException e) { tell("系统未提供文件夹选择器。"); }
+    }
+
+    @Override protected void onActivityResult(int request, int code, Intent data) {
+        super.onActivityResult(request, code, data);
+        if (request == IMAGE_SETTINGS) {
+            leftMediaView = false;
+            if (!session.collecting && LocalStickerFiles.hasMediaRead(this)) session.select(MEDIA);
+            return;
+        }
+        if (request == PICK_TREE) leftMediaView = false;
+        if (request != PICK_TREE || code != RESULT_OK || data == null || session.collecting) return;
+        Uri nextFolder = data.getData();
+        if (nextFolder == null || !DocumentsContract.isTreeUri(nextFolder)) return;
+        try {
+            getContentResolver().takePersistableUriPermission(nextFolder, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException e) {
+            tell("该提供方未授予持久读取权限。请重新选择保存 GIF 的文件夹。");
+            return;
+        }
+        if (!LocalStickerFiles.hasTreeRead(this, nextFolder)) {
+            release(nextFolder);
+            tell("请选择可共享的图片文件夹，例如 Pictures 或下载目录中的子文件夹。");
+            return;
+        }
+        Uri old = session.tree;
+        session.storeTree(nextFolder);
+        if (old != null && !old.equals(nextFolder)) release(old);
+        session.select(TREE);
+    }
+
+    private void release(Uri folderUri) {
+        try { getContentResolver().releasePersistableUriPermission(folderUri, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (SecurityException ignored) { /* The system may already have revoked it. */ }
+    }
+
+    private void forgetFolder() {
+        if (session.collecting || session.tree == null) return;
+        Uri old = session.tree;
+        release(old);
+        session.storeTree(null);
+        session.refresh();
+        tell("已撤回文件夹的读取授权。");
+    }
+
     @Override protected void onResume() {
         super.onResume();
         session.refresh();
+        if (leftMediaView && session.source == MEDIA && !session.collecting) session.select(MEDIA);
+        leftMediaView = false;
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        // Settings can change a partial photo grant while this screen is in the background.
+        leftMediaView = session.source == MEDIA && !isChangingConfigurations();
     }
 
     @Override public Object onRetainNonConfigurationInstance() { return session; }
@@ -272,6 +421,7 @@ public final class ShizukuImportActivity extends Activity {
         final Context context;
         final Handler main = new Handler(Looper.getMainLooper());
         final ExecutorService io = Executors.newSingleThreadExecutor();
+        final ExecutorService cancellations = Executors.newSingleThreadExecutor();
         final List<Candidate> candidates = new ArrayList<>();
         final LinkedHashSet<Candidate> selected = new LinkedHashSet<>();
         final Shizuku.UserServiceArgs args;
@@ -289,12 +439,18 @@ public final class ShizukuImportActivity extends Activity {
         String connectionText = "", note = "选择要查找的来源。";
         String batchNote = "";
         boolean ready, needsGrant, busy, disposed;
-        boolean animatedOnly, collecting;
+        boolean animatedOnly, collecting, expanded, mediaDenied;
+        Uri tree;
         int source = -1, page, timeRange;
         volatile int generation;
 
         Session(Context context) {
             this.context = context;
+            String savedTree = context.getSharedPreferences(FOLDER_PREF, MODE_PRIVATE).getString("uri", null);
+            if (savedTree != null) {
+                Uri restored = Uri.parse(savedTree);
+                if (DocumentsContract.isTreeUri(restored) && LocalStickerFiles.hasTreeRead(context, restored)) tree = restored;
+            }
             args = new Shizuku.UserServiceArgs(new ComponentName(context, StickerFilesService.class))
                     .daemon(false).tag("gif-" + java.util.UUID.randomUUID()).processNameSuffix("gif_reader").version(3);
             Shizuku.addBinderDeadListener(died);
@@ -306,9 +462,17 @@ public final class ShizukuImportActivity extends Activity {
 
         private void binderDied() {
             if (disposed) return;
-            resetConnection();
+            if (source < MEDIA) resetConnection();
             refresh();
         }
+
+        void storeTree(Uri uri) {
+            tree = uri;
+            context.getSharedPreferences(FOLDER_PREF, MODE_PRIVATE).edit()
+                    .putString("uri", uri == null ? null : uri.toString()).apply();
+        }
+
+        boolean canUseSource() { return source >= MEDIA ? files != null : ready; }
 
         void refresh() {
             if (disposed) return;
@@ -326,7 +490,14 @@ public final class ShizukuImportActivity extends Activity {
                     connectionText = "Shizuku 已连接并授权";
                 }
             } catch (RuntimeException e) { connectionText = "Shizuku 连接中断，请打开管理器后重试。"; }
-            if (previous && !ready) resetConnection();
+            if (previous && !ready && source < MEDIA) resetConnection();
+            if (tree != null && !LocalStickerFiles.hasTreeRead(context, tree)) storeTree(null);
+            if ((source == MEDIA && !LocalStickerFiles.hasMediaRead(context)) || (source == TREE && tree == null)) {
+                expireScan();
+                files = null;
+                source = -1;
+                note = "读取授权已撤回，请重新选择来源。";
+            }
             paint();
         }
 
@@ -343,8 +514,18 @@ public final class ShizukuImportActivity extends Activity {
         void select(int index) {
             if (collecting) return;
             refresh();
+            if (index >= MEDIA) {
+                if (index == MEDIA && !LocalStickerFiles.hasMediaRead(context) || index == TREE && tree == null) return;
+                if (connection != null) resetConnection();
+                else expireScan();
+                files = new LocalStickerFiles(context, index == TREE ? tree : null);
+                source = index;
+                scan();
+                return;
+            }
             if (!ready) return;
             expireScan();
+            if (source >= MEDIA) files = null;
             source = index;
             note = "正在连接文件读取服务…";
             paint();
@@ -372,7 +553,7 @@ public final class ShizukuImportActivity extends Activity {
             if (collecting || (animatedOnly == onlyMoving && timeRange == range)) return;
             animatedOnly = onlyMoving;
             timeRange = range;
-            if (source >= 0 && ready) select(source);
+            if (source >= 0 && canUseSource()) select(source);
             else paint();
         }
 
@@ -389,13 +570,13 @@ public final class ShizukuImportActivity extends Activity {
         }
 
         void toggle(Candidate item) {
-            if (collecting || !ready || item == null || item.saved || !candidates.contains(item)) return;
+            if (collecting || !canUseSource() || item == null || item.saved || !candidates.contains(item)) return;
             if (!selected.remove(item)) selected.add(item);
             paint();
         }
 
         void selectPage() {
-            if (collecting || !ready) return;
+            if (collecting || !canUseSource()) return;
             for (int i = pageStart(); i < pageEnd(); i++) {
                 Candidate item = candidates.get(i);
                 if (!item.saved) selected.add(item);
@@ -433,9 +614,13 @@ public final class ShizukuImportActivity extends Activity {
                     key = remote.startFilteredScan(scope, moving, cutoff);
                     if (key == null || key.isEmpty()) throw new IOException("这个来源暂时无法读取。");
                     final String active = key;
+                    if (version != generation) {
+                        closeKey(remote, active);
+                        return;
+                    }
                     main.post(() -> {
                         if (version == generation) token = active;
-                        else if (!disposed) io.execute(() -> closeKey(remote, active));
+                        else if (!disposed) cancellations.execute(() -> closeKey(remote, active));
                     });
                     List<Candidate> found = new ArrayList<>();
                     long lastUpdate = 0;
@@ -479,6 +664,7 @@ public final class ShizukuImportActivity extends Activity {
                             });
                         }
                     }
+                    closeKey(remote, active);
                 } catch (Exception e) {
                     final String failedKey = key;
                     if (failedKey != null) closeKey(remote, failedKey);
@@ -495,7 +681,7 @@ public final class ShizukuImportActivity extends Activity {
         void collectSelected() {
             if (collecting || selected.isEmpty()) return;
             refresh();
-            if (!ready || busy || token == null || files == null || selected.isEmpty()) return;
+            if (!canUseSource() || busy || token == null || files == null || selected.isEmpty()) return;
             List<Candidate> batch = new ArrayList<>(selected);
             String key = token;
             int version = generation;
@@ -565,7 +751,12 @@ public final class ShizukuImportActivity extends Activity {
             generation++;
             String old = token;
             IStickerFiles previous = files;
-            if (old != null && previous != null) io.execute(() -> closeKey(previous, old));
+            if (old != null && previous != null) {
+                // A document provider may block inside nextPage. Let closeScan signal cancellation
+                // independently, but finish an already confirmed import before closing its session.
+                ExecutorService closer = busy && previous instanceof LocalStickerFiles ? cancellations : io;
+                closer.execute(() -> closeKey(previous, old));
+            }
             token = null;
             candidates.clear();
             selected.clear();
@@ -601,6 +792,7 @@ public final class ShizukuImportActivity extends Activity {
                 try { Shizuku.unbindUserService(args, old, true); } catch (RuntimeException ignored) { }
             }));
             io.shutdown();
+            cancellations.shutdown();
         }
     }
 
@@ -662,9 +854,10 @@ public final class ShizukuImportActivity extends Activity {
                                 DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_TIME | DateUtils.FORMAT_ABBREV_MONTH) + "  ·  "
                         : "";
                 String status = candidate.saved ? "已收藏 · " : candidate.failure == null ? "" : "失败 · " + candidate.failure + "\n";
-                details.setText(status + updated + Formatter.formatShortFileSize(getContext(), candidate.size) + "\n" + candidate.path);
+                String size = candidate.size < 0 ? "大小未知" : Formatter.formatShortFileSize(getContext(), candidate.size);
+                details.setText(status + updated + size + "\n" + candidate.path);
                 choose.setChecked(session.selected.contains(candidate));
-                choose.setEnabled(session.ready && !session.collecting && !candidate.saved);
+                choose.setEnabled(session.canUseSource() && !session.collecting && !candidate.saved);
                 setClickable(choose.isEnabled());
                 choose.setContentDescription((candidate.saved ? "已收藏 " : "选择 ") + candidate.name);
                 if (candidate == item) return;
