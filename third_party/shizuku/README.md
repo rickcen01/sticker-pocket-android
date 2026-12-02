@@ -2,6 +2,8 @@
 
 此目录收录上游原始文件。表情口袋的安装包与 Shizuku 官方管理器分别签名。小米 Android 13 上验证过 13.5.4 的文件服务。
 
+从表情口袋 1.6.0 起，公开媒体读取还包含一个单 APK 服务端。它使用下表锁定版本的 UserService 创建方式与 ServiceStarter 的 Binder 交接流程，固定宿主包名和服务类型。启动代码、修改说明和随包许可证均可在仓库中查看。[服务端实现](../../app/src/main/java/com/stickerpocket/app/EmbeddedPublicServer.java) · [随包声明](../../app/src/main/assets/licenses/embedded-public-user-service.txt)
+
 | 文件 | 内容与来源 |
 | --- | --- |
 | Shizuku-13.5.4.apk | 官方原版管理器。SHA-256 为 a05832ce3716afb1fcccf46f348006d2a296ca777e1ff3d223797dc74d06b31f。[官方发布](https://github.com/RikkaApps/Shizuku/releases/tag/v13.5.4) |

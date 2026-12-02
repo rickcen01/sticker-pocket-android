@@ -1,9 +1,9 @@
 {
-  "version": "1.5.1",
-  "notes": "默认从 GitLab 检查更新和下载 APK；升级会迁移旧的官方更新地址，保留其他自定义地址。",
+  "version": "1.6.0",
+  "notes": "Android 11+ 可在表情口袋内配对本机无线调试并启动内置 Shizuku 用户服务，批量收藏下载、图片和聊天应用公开媒体目录中的原始 GIF。仅需安装表情口袋。",
   "android": {
-    "versionCode": 9,
-    "sha256": "c3c38ea1af8ecc027d682214a66f4e11639cb46b3b017c613fc72d8194c1315a",
-    "url": "1.5.1/StickerPocket.apk"
+    "versionCode": 10,
+    "sha256": "10b48f688fa14655a2641dd07059fab94635574de9634696b513e42c3ab87522",
+    "url": "1.6.0/StickerPocket.apk"
   }
 }

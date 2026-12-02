@@ -1,0 +1,1 @@
+-keep class io.github.muntashirakon.crypto.spake2.Spake2Context { *; }

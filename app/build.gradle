@@ -10,8 +10,8 @@ android {
         applicationId 'com.stickerpocket.app'
         minSdk 26
         targetSdk 36
-        versionCode 9
-        versionName '1.5.1'
+        versionCode 10
+        versionName '1.6.0'
     }
 
     buildFeatures {
@@ -40,4 +40,5 @@ android {
 dependencies {
     compileOnly 'androidx.annotation:annotation:1.3.0'
     implementation project(':shizuku-client')
+    implementation project(':local-pairing')
 }

@@ -55,6 +55,8 @@ public final class ShizukuImportActivity extends Activity {
     private static final String MANAGER = "moe.shizuku.privileged.api";
     private static final String[] SOURCES = {"wechat", "qq", "douyin", "downloads", "pictures", "media", "tree"};
     private static final String[] LABELS = {"微信", "QQ", "抖音", "下载目录", "图片目录", "本机共享图片", "已授权文件夹"};
+    private static final int FIRST_PUBLIC = SOURCES.length;
+    private static final PublicMediaFolder[] PUBLIC = PublicMediaFolder.values();
     private static final int MEDIA = 5, TREE = 6, IMAGE_PERMISSION = 783, PICK_TREE = 784, IMAGE_SETTINGS = 785;
     private static final String FOLDER_PREF = "original_folder";
     private static final String[] TIMES = {"时间不限", "最近10分钟", "最近24小时", "最近7天"};
@@ -73,11 +75,14 @@ public final class ShizukuImportActivity extends Activity {
     private LinearLayout footer;
     private LinearLayout advanced, folderActions;
     private Button media, folder, accessOptions, showAdvanced;
+    private Button embeddedSetup, embeddedSources;
+    private boolean hasExternalManager;
     private TextView localState;
     private boolean leftMediaView;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        hasExternalManager = getPackageManager().getLaunchIntentForPackage(MANAGER) != null;
         session = (Session) getLastNonConfigurationInstance();
         boolean newSession = session == null;
         if (newSession) session = new Session(getApplicationContext());
@@ -136,7 +141,17 @@ public final class ShizukuImportActivity extends Activity {
         folderActions.addView(button(this, "更换文件夹", PAPER, PURPLE, v -> pickFolder()));
         folderActions.addView(button(this, "撤回授权", PAPER, PURPLE, v -> forgetFolder()));
         header.addView(folderActions);
-        showAdvanced = button(this, "更多来源（Shizuku）", PAPER, PURPLE, v -> {
+        embeddedSetup = button(this, "启动内置 Shizuku 服务", LILAC, PURPLE,
+                v -> startActivity(new Intent(this, EmbeddedSetupActivity.class)));
+        header.addView(embeddedSetup, gap(this, -1, -2, 6));
+        String[] publicLabels = new String[PUBLIC.length];
+        for (int i = 0; i < PUBLIC.length; i++) publicLabels[i] = PUBLIC[i].label;
+        embeddedSources = button(this, "选择公开媒体目录", PURPLE, WHITE, v -> new AlertDialog.Builder(this)
+                .setTitle("选择内置服务要查找的目录")
+                .setItems(publicLabels, (dialog, which) -> session.select(FIRST_PUBLIC + which))
+                .setNegativeButton("取消", null).show());
+        header.addView(embeddedSources, -1, -2);
+        showAdvanced = button(this, "已安装的外部 Shizuku", PAPER, PURPLE, v -> {
             session.expanded = !session.expanded;
             render();
         });
@@ -154,8 +169,7 @@ public final class ShizukuImportActivity extends Activity {
         box.addView(scope, gap(this, -1, -2, 6));
         LinearLayout controls = new LinearLayout(this);
         allow = button(this, "授权", PURPLE, WHITE, v -> session.authorize());
-        String managerLabel = getPackageManager().getLaunchIntentForPackage(MANAGER) == null ? "安装与启动说明" : "打开 Shizuku";
-        manager = button(this, managerLabel, WHITE, PURPLE, v -> openManager());
+        manager = button(this, "打开已安装的管理器", WHITE, PURPLE, v -> openManager());
         controls.addView(allow);
         controls.addView(manager);
         box.addView(controls, gap(this, -1, -2, 8));
@@ -256,8 +270,16 @@ public final class ShizukuImportActivity extends Activity {
         accessOptions.setVisibility(partialImages() || session.mediaDenied && !LocalStickerFiles.hasMediaRead(this)
                 ? View.VISIBLE : View.GONE);
         enable(accessOptions, !session.collecting);
-        advanced.setVisibility(session.expanded ? View.VISIBLE : View.GONE);
-        showAdvanced.setText(session.expanded ? "收起更多来源" : "更多来源（Shizuku）");
+        boolean publicReady = EmbeddedPublicProvider.isReady();
+        embeddedSetup.setVisibility(Build.VERSION.SDK_INT >= 30 ? View.VISIBLE : View.GONE);
+        embeddedSetup.setText(publicReady ? "内置服务已启动 · 管理" : "启动内置 Shizuku 服务");
+        enable(embeddedSetup, !session.collecting);
+        embeddedSources.setVisibility(publicReady ? View.VISIBLE : View.GONE);
+        enable(embeddedSources, !session.collecting);
+        boolean external = hasExternalManager || session.ready || session.needsGrant;
+        showAdvanced.setVisibility(external ? View.VISIBLE : View.GONE);
+        advanced.setVisibility(external && session.expanded ? View.VISIBLE : View.GONE);
+        showAdvanced.setText(session.expanded ? "收起外部来源" : "已安装的外部 Shizuku");
         state.setText(session.connectionText);
         allow.setVisibility(session.needsGrant ? View.VISIBLE : View.GONE);
         manager.setVisibility(session.ready ? View.GONE : View.VISIBLE);
@@ -268,7 +290,9 @@ public final class ShizukuImportActivity extends Activity {
             b.setTextColor(session.source == i ? WHITE : PURPLE);
             b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(session.source == i ? PURPLE : WHITE));
         }
-        result.setText(session.source < 0 ? session.note : LABELS[session.source] + "  ·  " + session.note);
+        String label = session.source >= FIRST_PUBLIC ? PUBLIC[session.source - FIRST_PUBLIC].label
+                : session.source >= 0 ? LABELS[session.source] : "";
+        result.setText(label.isEmpty() ? session.note : label + "  ·  " + session.note);
         animated.setChecked(session.animatedOnly);
         time.setText(TIMES[session.timeRange]);
         enable(animated, !session.collecting);
@@ -291,7 +315,8 @@ public final class ShizukuImportActivity extends Activity {
     private void openManager() {
         Intent intent = getPackageManager().getLaunchIntentForPackage(MANAGER);
         if (intent == null) {
-            intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/zh-hans/guide/setup/"));
+            tell("当前设备没有可打开的外部管理器。");
+            return;
         }
         try { startActivity(intent); }
         catch (android.content.ActivityNotFoundException e) { tell("请打开 Shizuku 管理器并启动服务，再返回这里。"); }
@@ -379,6 +404,7 @@ public final class ShizukuImportActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        hasExternalManager = getPackageManager().getLaunchIntentForPackage(MANAGER) != null;
         session.refresh();
         if (leftMediaView && session.source == MEDIA && !session.collecting) session.select(MEDIA);
         leftMediaView = false;
@@ -426,6 +452,7 @@ public final class ShizukuImportActivity extends Activity {
         final LinkedHashSet<Candidate> selected = new LinkedHashSet<>();
         final Shizuku.UserServiceArgs args;
         final Shizuku.OnBinderReceivedListener received = this::refresh;
+        final Runnable embeddedChanged = this::refresh;
         final Shizuku.OnBinderDeadListener died = this::binderDied;
         final Shizuku.OnRequestPermissionResultListener permission = (code, grant) -> {
             if (code != AUTH) return;
@@ -456,6 +483,7 @@ public final class ShizukuImportActivity extends Activity {
             Shizuku.addBinderDeadListener(died);
             Shizuku.addRequestPermissionResultListener(permission);
             Shizuku.addBinderReceivedListenerSticky(received);
+            EmbeddedPublicProvider.addListener(embeddedChanged);
         }
 
         void paint() { if (!disposed && owner != null) owner.render(); }
@@ -472,7 +500,10 @@ public final class ShizukuImportActivity extends Activity {
                     .putString("uri", uri == null ? null : uri.toString()).apply();
         }
 
-        boolean canUseSource() { return source >= MEDIA ? files != null : ready; }
+        boolean canUseSource() {
+            if (source >= FIRST_PUBLIC) return files != null && files.asBinder().isBinderAlive();
+            return source >= MEDIA ? files != null : source >= 0 && ready;
+        }
 
         void refresh() {
             if (disposed) return;
@@ -491,6 +522,11 @@ public final class ShizukuImportActivity extends Activity {
                 }
             } catch (RuntimeException e) { connectionText = "Shizuku 连接中断，请打开管理器后重试。"; }
             if (previous && !ready && source < MEDIA) resetConnection();
+            if (source >= FIRST_PUBLIC && (!EmbeddedPublicProvider.isReady()
+                    || files == null || !files.asBinder().isBinderAlive())) {
+                resetConnection();
+                note = "内置服务已停止，可重新启动后再查找。";
+            }
             if (tree != null && !LocalStickerFiles.hasTreeRead(context, tree)) storeTree(null);
             if ((source == MEDIA && !LocalStickerFiles.hasMediaRead(context)) || (source == TREE && tree == null)) {
                 expireScan();
@@ -515,10 +551,17 @@ public final class ShizukuImportActivity extends Activity {
             if (collecting) return;
             refresh();
             if (index >= MEDIA) {
+                IStickerFiles next;
                 if (index == MEDIA && !LocalStickerFiles.hasMediaRead(context) || index == TREE && tree == null) return;
+                if (index >= FIRST_PUBLIC) {
+                    next = EmbeddedPublicProvider.getService();
+                    if (next == null) { refresh(); return; }
+                } else {
+                    next = new LocalStickerFiles(context, index == TREE ? tree : null);
+                }
                 if (connection != null) resetConnection();
                 else expireScan();
-                files = new LocalStickerFiles(context, index == TREE ? tree : null);
+                files = next;
                 source = index;
                 scan();
                 return;
@@ -601,7 +644,7 @@ public final class ShizukuImportActivity extends Activity {
             if (disposed || files == null || busy || source < 0) return;
             int version = generation;
             IStickerFiles remote = files;
-            String scope = SOURCES[source];
+            String scope = source >= FIRST_PUBLIC ? PUBLIC[source - FIRST_PUBLIC].id : SOURCES[source];
             boolean moving = animatedOnly;
             long cutoff = timeRange == 0 ? 0 : System.currentTimeMillis() - WINDOWS_MS[timeRange];
             busy = true;
@@ -779,6 +822,7 @@ public final class ShizukuImportActivity extends Activity {
 
         void dispose() {
             disposed = true;
+            EmbeddedPublicProvider.removeListener(embeddedChanged);
             Shizuku.removeBinderReceivedListener(received);
             Shizuku.removeBinderDeadListener(died);
             Shizuku.removeRequestPermissionResultListener(permission);

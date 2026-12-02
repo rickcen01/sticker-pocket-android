@@ -237,7 +237,7 @@ public final class MainActivity extends Activity {
 
     private void guide() {
         new AlertDialog.Builder(this).setTitle("怎样收藏 GIF 原件")
-            .setMessage("点「查找聊天 GIF」，从本机共享图片或系统授权的文件夹查找原件。打开「只看动图」，可按最近 10 分钟、24 小时或 7 天筛选，跨页勾选后点「收藏所选」。\n\n如果表情只在聊天里，可以在来源应用选择「分享」「用其他应用打开」或先保存到手机。已启用 Shizuku 时，还可从高级来源查找微信、QQ、抖音写入的外部缓存。")
+            .setMessage("点「查找聊天 GIF」，从相册或授权文件夹查找原件。打开「只看动图」，按更新时间筛选，跨页勾选后点「收藏所选」。\n\nAndroid 11 及以上可在本应用启动内置 Shizuku 用户服务，直接查找下载、图片和聊天应用的公开媒体目录，包括没有扩展名或未进相册的 GIF。只保存在聊天应用受保护缓存里的表情，可从来源应用分享或导出原件。")
             .setNeutralButton("快发与图片键盘", (d, w) -> launch(new Intent(this, KeyboardSetupActivity.class)))
             .setNegativeButton("软件更新", (d, w) -> launch(new Intent(this, UpdateActivity.class)))
             .setPositiveButton("知道了", null).show();
