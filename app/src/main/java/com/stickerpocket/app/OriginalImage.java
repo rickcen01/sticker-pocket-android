@@ -10,17 +10,17 @@ final class OriginalImage {
 
         boolean accepts(String mime, boolean moving) {
             if (GIF.equals(mime)) return true;
-            if (WEBP.equals(mime)) return this != GIF_ONLY;
-            return this == PUBLIC_ORIGINALS && (PNG.equals(mime) || !moving && JPEG.equals(mime));
+            if (WEBP.equals(mime) || PNG.equals(mime)) return this != GIF_ONLY;
+            return this == PUBLIC_ORIGINALS && !moving && JPEG.equals(mime);
         }
 
         boolean needsFrameStructure(String mime, boolean moving) {
             if (GIF.equals(mime)) return moving || this != GIF_ONLY;
-            return WEBP.equals(mime) || moving && PNG.equals(mime);
+            return WEBP.equals(mime) || PNG.equals(mime) && (moving || this == WECHAT_ANIMATIONS);
         }
 
         boolean requiresMultipleFrames(String mime, boolean moving) {
-            return moving || this == WECHAT_ANIMATIONS && WEBP.equals(mime);
+            return moving || this == WECHAT_ANIMATIONS && (WEBP.equals(mime) || PNG.equals(mime));
         }
     }
 

@@ -1,0 +1,9 @@
+{
+  "version": "1.7.1",
+  "notes": "微信缓存扫描增加多帧动态 PNG（APNG）识别，原样保留到动画结束标记的字节。单帧文件单独计数。新增「查看命中目录」，可在本机核对原件所在路径和各目录数量。",
+  "android": {
+    "versionCode": 15,
+    "sha256": "29c99cb01647565f0e19a4ba03413a7087e856ca8b1fadad9b70ee5d49e39187",
+    "url": "StickerPocket.apk"
+  }
+}

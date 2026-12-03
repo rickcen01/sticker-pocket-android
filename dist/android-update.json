@@ -1,9 +1,9 @@
 {
-  "version": "1.7.0",
-  "notes": "微信缓存动图支持原生 GIF 和多帧 WebP；微信公开图片扩展至五个导出目录。新增扫描前后对比，可找出保留旧修改时间的新增或变动文件。表情可手动标注联系人或群名，并按聊天来源筛选。",
+  "version": "1.7.1",
+  "notes": "微信缓存扫描增加多帧动态 PNG（APNG）识别，原样保留到动画结束标记的字节。单帧文件单独计数。新增「查看命中目录」，可在本机核对原件所在路径和各目录数量。",
   "android": {
-    "versionCode": 14,
-    "sha256": "a5be081c174e44b6786364ed2e9eebf73a556c8fe9506964c7451171b9ef839f",
-    "url": "1.7.0/StickerPocket.apk"
+    "versionCode": 15,
+    "sha256": "29c99cb01647565f0e19a4ba03413a7087e856ca8b1fadad9b70ee5d49e39187",
+    "url": "1.7.1/StickerPocket.apk"
   }
 }

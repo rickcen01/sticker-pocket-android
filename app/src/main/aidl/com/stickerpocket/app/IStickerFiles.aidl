@@ -10,5 +10,6 @@ interface IStickerFiles {
     void closeScan(String session) = 3;
     String startFilteredScan(String source, boolean animatedOnly, long modifiedSinceMillis) = 4;
     ParcelFileDescriptor openOriginal(String session, String id) = 5;
+    boolean copyOriginalTo(String session, String id, in ParcelFileDescriptor destination) = 6;
     void destroy() = 16777114;
 }

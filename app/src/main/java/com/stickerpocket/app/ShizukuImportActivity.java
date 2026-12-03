@@ -20,6 +20,9 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.text.format.Formatter;
@@ -27,6 +30,7 @@ import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -37,8 +41,10 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -89,7 +95,7 @@ public final class ShizukuImportActivity extends Activity {
     private boolean leftMediaView;
     private boolean wechatMode, legacyMode;
     private boolean resumed;
-    private Button wechatScan, legacyAction;
+    private Button wechatScan, legacyAction, hitDirectories;
     private TextView legacyState;
     private TextView comparison;
     private CheckBox changesOnly;
@@ -150,7 +156,7 @@ public final class ShizukuImportActivity extends Activity {
         header.setOrientation(LinearLayout.VERTICAL);
         pad(header, 16, 4, 16, 6);
         if (legacyMode) {
-            header.addView(text(this, "查找微信缓存中可读的 GIF 和动态 WebP。微信没有随这些原件提供聊天名称；可在收藏时标注。", 14, MUTED, false));
+            header.addView(text(this, "查找微信外部缓存里可读的 GIF、动态 WebP 和动态 PNG（APNG）。微信没有随原件提供聊天名称，可在收藏时标注。", 14, MUTED, false));
             legacyState = text(this, "", 15, INK, true);
             header.addView(legacyState, gap(this, -1, -2, 8));
             legacyAction = button(this, "重新扫描", PURPLE, WHITE, v -> {
@@ -163,6 +169,8 @@ public final class ShizukuImportActivity extends Activity {
                 } else openManager();
             });
             header.addView(legacyAction, gap(this, -1, -2, 8));
+            hitDirectories = button(this, "查看命中目录", LILAC, PURPLE, v -> showHitDirectories());
+            header.addView(hitDirectories, gap(this, -1, -2, 4));
         } else if (wechatMode) {
             header.addView(text(this, "微信公开目录里的 GIF、JPEG、PNG 和 WebP 都会列为候选，其中也可能有普通照片。请核对缩略图后收藏。", 14, MUTED, false));
             wechatScan = button(this, "重新扫描", PURPLE, WHITE, v -> {
@@ -185,6 +193,62 @@ public final class ShizukuImportActivity extends Activity {
             header.addView(tagBatch, gap(this, -1, -2, 4));
         }
         return header;
+    }
+
+    private void showHitDirectories() {
+        if (session.scanResults.isEmpty()) return;
+        List<String> lines = directoryRows(session.scanResults);
+        if (lines == null) {
+            tell("当前读取服务未提供完整目录。可查看候选项的路径，或重新连接新版服务后扫描。");
+            return;
+        }
+        ListView folders = new ListView(this);
+        String root = "/sdcard/Android/data/com.tencent.mm/";
+        TextView heading = text(this, "微信外部根目录\n" + root + "\n\n本次扫描返回 " + session.scanResults.size()
+                + " 项，分布在 " + lines.size() + " 个目录。下列路径相对于根目录。", 14, INK, false);
+        pad(heading, 20, 8, 20, 12);
+        folders.addHeaderView(heading, null, false);
+        folders.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, lines) {
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                TextView row = recycled == null ? text(getContext(), "", 15, INK, false) : (TextView) recycled;
+                pad(row, 20, 10, 20, 10);
+                row.setText(getItem(position));
+                return row;
+            }
+            @Override public boolean isEnabled(int position) { return false; }
+            @Override public boolean areAllItemsEnabled() { return false; }
+        });
+        new AlertDialog.Builder(this).setTitle("命中目录").setView(folders).setPositiveButton("关闭", null).show();
+    }
+
+    private static List<String> directoryRows(List<Candidate> results) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (Candidate item : results) {
+            if (item.parentPath == null) return null;
+            counts.merge(item.parentPath, 1, Integer::sum);
+        }
+        List<Map.Entry<String, Integer>> sorted = new ArrayList<>(counts.entrySet());
+        sorted.sort(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()));
+        List<String> rows = new ArrayList<>(sorted.size());
+        for (Map.Entry<String, Integer> folder : sorted) {
+            rows.add(folder.getValue() + " 项\n" + displayDirectory(folder.getKey()));
+        }
+        return rows;
+    }
+
+    private static String displayDirectory(String path) {
+        if (path.isEmpty()) return ".（根目录）";
+        StringBuilder display = new StringBuilder("./");
+        for (int i = 0; i < path.length();) {
+            int cp = path.codePointAt(i);
+            i += Character.charCount(cp);
+            int type = Character.getType(cp);
+            if (cp == '\\') display.append("\\\\");
+            else if (Character.isISOControl(cp) || type == Character.FORMAT || type == Character.LINE_SEPARATOR
+                    || type == Character.PARAGRAPH_SEPARATOR) display.append("\\u{").append(Integer.toHexString(cp)).append('}');
+            else display.appendCodePoint(cp);
+        }
+        return display.toString();
     }
 
     private void chooseReference() {
@@ -364,6 +428,7 @@ public final class ShizukuImportActivity extends Activity {
                     : Build.VERSION.SDK_INT >= 30 ? "一键配对并连接" : "打开已安装的 Shizuku");
             legacyAction.setVisibility(available ? View.VISIBLE : View.GONE);
             enable(legacyAction, !session.collecting && !session.busy);
+            hitDirectories.setVisibility(session.scanResults.isEmpty() ? View.GONE : View.VISIBLE);
             if (available && session.requestedLegacy && hasWindowFocus()
                     && (session.ready || session.needsGrant && !session.askedLegacyGrant)) {
                 session.main.post(this::continueLegacy);
@@ -654,17 +719,54 @@ public final class ShizukuImportActivity extends Activity {
 
     private static final class Candidate {
         final String id, name, path, originalMime;
-        final long size, modified;
-        String revision, annotated = "";
+        final long size, nativeLength, modified;
+        String revision, parentPath, annotated = "";
         boolean changed;
         boolean saved;
         String failure;
-        Candidate(String id, String name, String path, long size, long modified, String originalMime) {
+        Candidate(String id, String name, String path, long size, long modified, String originalMime, long nativeLength) {
             this.id = id; this.name = name; this.path = path; this.size = size; this.modified = modified;
             this.originalMime = originalMime;
+            this.nativeLength = nativeLength;
         }
-        ParcelFileDescriptor open(IStickerFiles remote, String token) throws android.os.RemoteException {
-            return originalMime == null ? remote.openGif(token, id) : remote.openOriginal(token, id);
+
+        ParcelFileDescriptor open(Context context, IStickerFiles remote, String token) throws android.os.RemoteException, IOException {
+            if (nativeLength == size) return originalMime == null ? remote.openGif(token, id) : remote.openOriginal(token, id);
+
+            File temp = File.createTempFile("native-apng-", ".tmp", context.getCacheDir());
+            ParcelFileDescriptor reader = null;
+            boolean linked = true;
+            try {
+                try (ParcelFileDescriptor writer = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_WRITE)) {
+                    reader = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY);
+                    Files.delete(temp.toPath());
+                    linked = false;
+                    if (!remote.copyOriginalTo(token, id, writer) || reader.getStatSize() != nativeLength) {
+                        throw new IOException("未能完整读取 APNG 原件，请重新扫描。");
+                    }
+                }
+                if (Os.lseek(reader.getFileDescriptor(), 0, OsConstants.SEEK_SET) != 0) throw new IOException("无法定位 APNG 原件。");
+                ParcelFileDescriptor result = reader;
+                reader = null;
+                return result;
+            } catch (ErrnoException e) {
+                throw new IOException("无法定位 APNG 原件。", e);
+            } finally {
+                try {
+                    if (reader != null) reader.close();
+                } finally {
+                    if (linked) Files.deleteIfExists(temp.toPath());
+                }
+            }
+        }
+
+        static long originalLength(long size, String mime, long[] nativeLengths, int i) throws IOException {
+            if (nativeLengths == null) return size;
+            long length = nativeLengths[i];
+            if (length <= 0 || length > size || size > LocalGifInput.MAX_BYTES || length < size && !"image/png".equals(mime)) {
+                throw new IOException("读取服务返回了无效的原图大小，请重新扫描。");
+            }
+            return length;
         }
     }
 
@@ -722,7 +824,7 @@ public final class ShizukuImportActivity extends Activity {
                 if (DocumentsContract.isTreeUri(restored) && LocalStickerFiles.hasTreeRead(context, restored)) tree = restored;
             }
             args = wechatMode ? null : new Shizuku.UserServiceArgs(new ComponentName(context, StickerFilesService.class))
-                    .daemon(false).tag("gif-" + java.util.UUID.randomUUID()).processNameSuffix("gif_reader").version(4);
+                    .daemon(false).tag("gif-" + java.util.UUID.randomUUID()).processNameSuffix("gif_reader").version(5);
             if (!wechatMode) {
                 Shizuku.addBinderDeadListener(died);
                 Shizuku.addRequestPermissionResultListener(permission);
@@ -957,7 +1059,7 @@ public final class ShizukuImportActivity extends Activity {
             boolean moving = animatedOnly;
             long cutoff = timeRange == 0 ? 0 : System.currentTimeMillis() - WINDOWS_MS[timeRange];
             busy = true;
-            note = wechatMode ? "正在扫描微信公开保存的图片…" : cacheMode ? "正在查找微信缓存中的 GIF 和动态 WebP…" : "正在查找原生 GIF…";
+            note = wechatMode ? "正在扫描微信公开保存的图片…" : cacheMode ? "正在查找微信缓存中的 GIF、动态 WebP 和 APNG…" : "正在查找原生 GIF…";
             paint();
             io.execute(() -> {
                 if (version != generation) return;
@@ -975,34 +1077,42 @@ public final class ShizukuImportActivity extends Activity {
                         else if (!disposed) cancellations.execute(() -> closeKey(remote, active));
                     });
                     List<Candidate> found = new ArrayList<>();
+                    Map<String, Integer> formatCounts = new HashMap<>();
                     long lastUpdate = 0;
                     while (version == generation) {
                         Bundle page = remote.nextPage(active);
                         if (page == null) throw new IOException("读取服务没有返回结果。");
                         List<String> ids = page.getStringArrayList("ids"), names = page.getStringArrayList("names");
                         List<String> paths = page.getStringArrayList("relativePaths");
+                        List<String> parents = cacheMode ? page.getStringArrayList("parentPaths") : null;
                         List<String> mimes = wechatResults ? page.getStringArrayList("mimeTypes") : null;
                         List<String> keys = wechatResults ? page.getStringArrayList("pathKeys") : null;
                         long[] sizes = page.getLongArray("sizes"), modified = page.getLongArray("modified");
+                        long[] nativeLengths = cacheMode ? page.getLongArray("nativeLengths") : null;
                         if (ids == null || names == null || paths == null || sizes == null || modified == null
                                 || ids.size() != names.size() || ids.size() != paths.size()
                                 || ids.size() != sizes.length || ids.size() != modified.length
+                                || parents != null && parents.size() != ids.size()
+                                || nativeLengths != null && nativeLengths.length != ids.size()
                                 || wechatResults && (mimes == null || mimes.size() != ids.size()
                                 || keys == null || keys.size() != ids.size())) {
                             throw new IOException("读取服务返回的数据不完整，请返回后重新查找。");
                         }
                         for (int i = 0; i < ids.size(); i++) {
                             String mime = wechatResults ? mimes.get(i) : null;
-                            if (wechatResults && !("image/jpeg".equals(mime) || "image/png".equals(mime)
+                            if (wechatResults && !(wechatMode && "image/jpeg".equals(mime) || "image/png".equals(mime)
                                     || "image/webp".equals(mime) || "image/gif".equals(mime))) {
                                 throw new IOException("读取服务返回了无法识别的原图格式。");
                             }
-                            Candidate candidate = new Candidate(ids.get(i), names.get(i), paths.get(i), sizes[i], modified[i], mime);
+                            long length = Candidate.originalLength(sizes[i], mime, nativeLengths, i);
+                            Candidate candidate = new Candidate(ids.get(i), names.get(i), paths.get(i), sizes[i], modified[i], mime, length);
+                            if (parents != null) candidate.parentPath = parents.get(i);
                             if (wechatResults) {
                                 String fingerprint = keys.get(i);
                                 if (fingerprint == null || !fingerprint.matches("[0-9a-f]{64}"))
                                     throw new IOException("读取服务返回了无效的文件标识，请重新连接。");
                                 candidate.revision = fingerprint;
+                                formatCounts.merge(mime, 1, Integer::sum);
                             }
                             found.add(candidate);
                         }
@@ -1030,7 +1140,7 @@ public final class ShizukuImportActivity extends Activity {
                                     }
                                 }
                             }
-                            String formats = wechatMode && !found.isEmpty() ? countFormats(found) : "";
+                            String formats = wechatResults ? formatSummary(formatCounts, cacheMode) : "";
                             main.post(() -> {
                                 if (version != generation) return;
                                 if (wechatResults) {
@@ -1044,14 +1154,12 @@ public final class ShizukuImportActivity extends Activity {
                                 if (wechatMode) {
                                     String count = found.isEmpty() ? "没有找到符合条件的微信公开图片。"
                                             : "找到 " + found.size() + " 张候选图片。";
-                                    note = count + formats + "已检查 " + examined + " 项。 " + status;
+                                    note = count + (found.isEmpty() ? "" : "\n" + formats + "\n") + "已检查 " + examined + " 项。 " + status;
                                     if (found.isEmpty()) note += moving || cutoff > 0
                                             ? " 可关闭筛选或选择时间不限后再查。"
                                             : " 微信可能仅在私有缓存中保留了表情。可在微信将原图保存到手机后重新扫描，或直接分享给表情口袋。";
                                 } else if (cacheMode) {
-                                    int webp = 0;
-                                    for (Candidate c : found) if ("image/webp".equals(c.originalMime)) webp++;
-                                    note = "GIF " + (found.size() - webp) + " · 动态 WebP " + webp + "。已检查 " + examined + " 项。 " + status;
+                                    note = formats + "。已检查 " + examined + " 项。 " + status;
                                 } else {
                                     String count = candidates.isEmpty() ? "当前条件下没有找到 GIF，" : "已找到 " + candidates.size() + " 个，";
                                     note = count + "已检查 " + examined + " 个文件。 " + status;
@@ -1065,10 +1173,12 @@ public final class ShizukuImportActivity extends Activity {
                         if (now - lastUpdate >= 250) {
                             lastUpdate = now;
                             int count = found.size();
+                            String progress = cacheMode ? "已检查 " + examined + " 项，" + (count == 0
+                                    ? "正在核对 GIF、动态 WebP 和 APNG…" : "正在整理结果…\n" + formatSummary(formatCounts, true))
+                                    : "正在查找，已找到 " + count + (wechatResults ? " 张候选图片" : " 个 GIF") + "，已检查 " + examined + " 项…";
                             main.post(() -> {
                                 if (version != generation) return;
-                                note = "正在查找，已找到 " + count + (wechatResults ? " 张候选图片" : " 个 GIF")
-                                        + "，已检查 " + examined + " 项…";
+                                note = progress;
                                 paint();
                             });
                         }
@@ -1087,11 +1197,11 @@ public final class ShizukuImportActivity extends Activity {
             });
         }
 
-        private static String countFormats(List<Candidate> items) {
-            Map<String, Integer> counts = new HashMap<>();
-            for (Candidate item : items) counts.merge(item.originalMime, 1, Integer::sum);
-            return "\nJPEG " + counts.getOrDefault("image/jpeg", 0) + " · PNG " + counts.getOrDefault("image/png", 0)
-                    + " · WebP " + counts.getOrDefault("image/webp", 0) + " · GIF " + counts.getOrDefault("image/gif", 0) + "\n";
+        private static String formatSummary(Map<String, Integer> counts, boolean cacheMode) {
+            int gif = counts.getOrDefault("image/gif", 0), webp = counts.getOrDefault("image/webp", 0);
+            int png = counts.getOrDefault("image/png", 0);
+            if (cacheMode) return "GIF " + gif + " · 动态 WebP " + webp + " · APNG " + png;
+            return "JPEG " + counts.getOrDefault("image/jpeg", 0) + " · PNG " + png + " · WebP " + webp + " · GIF " + gif;
         }
 
         void collectSelected() {
@@ -1115,7 +1225,7 @@ public final class ShizukuImportActivity extends Activity {
                 for (Candidate item : batch) {
                     try {
                         if (!remote.asBinder().isBinderAlive()) throw new IOException("读取服务已断开。");
-                        ParcelFileDescriptor fd = item.open(remote, key);
+                        ParcelFileDescriptor fd = item.open(context, remote, key);
                         if (fd == null) throw new IOException("原件已移动或读取被拒绝。");
                         StickerStore.Item stored;
                         try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
@@ -1244,10 +1354,11 @@ public final class ShizukuImportActivity extends Activity {
 
         private final class Tile extends LinearLayout {
             final ImageView cover;
-            final TextView title, details;
+            final TextView title, details, previewState;
             final CheckBox choose;
             Candidate item;
             Future<?> pending;
+            int binding;
             Tile() {
                 super(ShizukuImportActivity.this);
                 Context c = getContext();
@@ -1271,9 +1382,11 @@ public final class ShizukuImportActivity extends Activity {
                 pad(info, 10, 0, 6, 0);
                 title = text(c, "", 15, INK, true);
                 details = text(c, "", 12, MUTED, false);
+                previewState = text(c, "", 12, MUTED, false);
                 title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END);
                 details.setMaxLines(4); details.setEllipsize(TextUtils.TruncateAt.END);
                 info.addView(title);
+                info.addView(previewState);
                 info.addView(details, gap(c, -1, -2, 3));
                 addView(info, new LayoutParams(0, -2, 1));
             }
@@ -1284,41 +1397,68 @@ public final class ShizukuImportActivity extends Activity {
                                 DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_TIME | DateUtils.FORMAT_ABBREV_MONTH) + "  ·  "
                         : "";
                 String status = candidate.saved ? "已收藏 · " : candidate.failure == null ? "" : "失败 · " + candidate.failure + "\n";
-                String size = candidate.size < 0 ? "大小未知" : Formatter.formatShortFileSize(getContext(), candidate.size);
-                String format = candidate.originalMime == null ? "" : StickerStore.formatName(candidate.originalMime) + " · ";
+                String size = candidate.nativeLength < 0 ? "大小未知" : Formatter.formatShortFileSize(getContext(), candidate.nativeLength);
+                String format = "";
+                if (candidate.originalMime != null) {
+                    // The cache source emits PNG only after verifying multiple APNG frames.
+                    String label = session.cacheMode && "image/png".equals(candidate.originalMime)
+                            ? "APNG" : StickerStore.formatName(candidate.originalMime);
+                    format = label + " · ";
+                }
                 String source = session.history == null ? "" : candidate.annotated.isEmpty() ? "聊天来源未提供\n" : "手动标注 · " + candidate.annotated + "\n";
                 details.setText(status + format + updated + size + "\n" + source + candidate.path);
                 choose.setChecked(session.selected.contains(candidate));
                 choose.setEnabled(session.canUseSource() && !session.collecting && !candidate.saved);
                 setClickable(choose.isEnabled());
-                choose.setContentDescription((candidate.saved ? "已收藏 " : "选择 ") + candidate.name);
-                if (candidate == item) return;
+                if (candidate == item) {
+                    setPreviewState(candidate, previewState.getText().toString());
+                    return;
+                }
                 item = candidate;
+                int currentBinding = ++binding;
                 if (pending != null) pending.cancel(true);
                 String token = session.token;
                 IStickerFiles remote = session.files;
                 String key = token + "/" + candidate.id;
                 Bitmap cached = cache.get(key);
                 cover.setImageBitmap(cached);
-                if (cached != null || token == null || remote == null) return;
+                boolean bounded = candidate.nativeLength < candidate.size;
+                setPreviewState(candidate, bounded && cached != null ? "原图可读取" : "");
+                if (cached != null) return;
+                if (token == null || remote == null) {
+                    if (bounded) setPreviewState(candidate, "原图读取失败，可重新扫描");
+                    return;
+                }
                 pending = thumbnails.submit(() -> {
-                    try (ParcelFileDescriptor fd = candidate.open(remote, token)) {
-                        if (fd == null) return;
-                        BitmapFactory.Options opts = new BitmapFactory.Options();
-                        opts.inJustDecodeBounds = true;
-                        BitmapFactory.decodeFileDescriptor(fd.getFileDescriptor(), null, opts);
-                        opts.inJustDecodeBounds = false;
-                        opts.inSampleSize = 1;
-                        while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 180) opts.inSampleSize *= 2;
-                        Bitmap result = BitmapFactory.decodeFileDescriptor(fd.getFileDescriptor(), null, opts);
-                        if (result == null) return;
-                        runOnUiThread(() -> {
-                            if (closed || !token.equals(session.token)) return;
-                            cache.put(key, result);
-                            if (item == candidate) cover.setImageBitmap(result);
-                        });
+                    Bitmap decoded = null;
+                    try (ParcelFileDescriptor fd = candidate.open(session.context, remote, token)) {
+                        if (fd != null) {
+                            BitmapFactory.Options opts = new BitmapFactory.Options();
+                            opts.inJustDecodeBounds = true;
+                            BitmapFactory.decodeFileDescriptor(fd.getFileDescriptor(), null, opts);
+                            opts.inJustDecodeBounds = false;
+                            opts.inSampleSize = 1;
+                            while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 180) opts.inSampleSize *= 2;
+                            if (bounded) Os.lseek(fd.getFileDescriptor(), 0, OsConstants.SEEK_SET);
+                            decoded = BitmapFactory.decodeFileDescriptor(fd.getFileDescriptor(), null, opts);
+                        }
                     } catch (Exception | OutOfMemoryError ignored) { }
+                    if (Thread.currentThread().isInterrupted()) return;
+                    final Bitmap result = decoded;
+                    runOnUiThread(() -> {
+                        if (closed || !token.equals(session.token) || item != candidate || currentBinding != binding) return;
+                        if (result != null) cache.put(key, result);
+                        cover.setImageBitmap(result);
+                        if (bounded) setPreviewState(candidate, result == null ? "原图读取失败，可重新扫描" : "原图可读取");
+                    });
                 });
+            }
+
+            private void setPreviewState(Candidate candidate, String state) {
+                previewState.setText(state);
+                previewState.setVisibility(state.isEmpty() ? View.GONE : View.VISIBLE);
+                String description = (candidate.saved ? "已收藏 " : "选择 ") + candidate.name;
+                choose.setContentDescription(state.isEmpty() ? description : description + "，" + state);
             }
         }
     }

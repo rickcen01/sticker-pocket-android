@@ -131,6 +131,11 @@ final class LocalStickerFiles extends IStickerFiles.Stub {
         return openGif(token, id); // Local document and shared-image scans currently list GIF only.
     }
 
+    @Override public boolean copyOriginalTo(String token, String id, ParcelFileDescriptor destination) {
+        if (android.os.Binder.getCallingPid() != android.os.Process.myPid()) close(destination);
+        return false;
+    }
+
     @Override public ParcelFileDescriptor openGif(String token, String id) {
         Scan scan = require(token);
         Entry entry;

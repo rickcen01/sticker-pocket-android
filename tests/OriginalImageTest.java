@@ -7,6 +7,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 
+import static com.stickerpocket.app.PngFrameProbeTest.bytes;
+import static com.stickerpocket.app.PngFrameProbeTest.chunk;
+import static com.stickerpocket.app.PngFrameProbeTest.control;
+import static com.stickerpocket.app.PngFrameProbeTest.n;
+
 public final class OriginalImageTest {
     // Actual 4x4 red/green/blue frames, encoded both lossless and lossy from synthetic solid colors.
     private static final String LOSSLESS = "UklGRrQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAAJWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAAB1DAiP4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxDR//4HIqL/AQA=";
@@ -37,6 +42,46 @@ public final class OriginalImageTest {
 
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
 
+    private static boolean includesPng(OriginalImage.Search source, boolean onlyMoving, byte[] png) throws IOException {
+        String mime = OriginalImage.mime(png, png.length);
+        if (!source.accepts(mime, onlyMoving)) return false;
+        if (!source.needsFrameStructure(mime, onlyMoving)) return true;
+        boolean animated = PngFrameProbeTest.moving(png);
+        return !source.requiresMultipleFrames(mime, onlyMoving) || animated;
+    }
+
+    private static void checkPngSources() throws IOException {
+        byte[] head = bytes(new byte[]{-119,80,78,71,13,10,26,10}, chunk("IHDR", bytes(n(1), n(1), new byte[]{8,2,0,0,0})));
+        byte[] pixels = Base64.getDecoder().decode("eJxj4BKRAwAAaAA9"); // One filtered RGB scanline.
+        byte[] idat = chunk("IDAT", pixels), end = chunk("IEND", new byte[0]);
+        byte[] still = bytes(head, idat, end);
+        byte[] single = bytes(head, chunk("acTL", bytes(n(1), n(0))), control(0), idat, end);
+        byte[] multiple = bytes(head, chunk("acTL", bytes(n(2), n(0))), control(0), idat,
+                control(1), chunk("fdAT", bytes(n(2), pixels)), end);
+        for (boolean onlyMoving : new boolean[]{false, true}) {
+            OriginalImage.Search cache = OriginalImage.Search.WECHAT_ANIMATIONS;
+            check(includesPng(cache, onlyMoving, multiple));
+            check(!includesPng(cache, onlyMoving, still) && !includesPng(cache, onlyMoving, single));
+            check(!includesPng(OriginalImage.Search.GIF_ONLY, onlyMoving, multiple));
+            check(includesPng(OriginalImage.Search.PUBLIC_ORIGINALS, onlyMoving, multiple));
+            check(includesPng(OriginalImage.Search.PUBLIC_ORIGINALS, onlyMoving, still) == !onlyMoving);
+            try {
+                includesPng(cache, onlyMoving, Arrays.copyOf(multiple, multiple.length - 1));
+                throw new AssertionError("Accepted a truncated APNG");
+            } catch (IOException expected) { }
+        }
+
+        // A large static PNG is ruled out as soon as IDAT starts. Reading its pixels or
+        // trailing ancillary chunks would waste the shared scan budget on a non-candidate.
+        byte[] largeStill = bytes(head, idat, chunk("qaQA", new byte[256 * 1024]), end);
+        ByteArrayInputStream input = new ByteArrayInputStream(largeStill);
+        try (FrameProbe probe = new PngFrameProbe(input, largeStill.length)) {
+            int steps = 0;
+            while (!probe.complete()) { probe.step(); steps++; }
+            check(!probe.animated() && steps <= 2 && largeStill.length - input.available() <= 16 * 1024);
+        }
+    }
+
     public static void main(String[] args) throws IOException {
         OriginalImage.Search old = OriginalImage.Search.GIF_ONLY, cache = OriginalImage.Search.WECHAT_ANIMATIONS;
         OriginalImage.Search albums = OriginalImage.Search.PUBLIC_ORIGINALS;
@@ -46,7 +91,8 @@ public final class OriginalImageTest {
                 && !cache.requiresMultipleFrames(OriginalImage.GIF,false) && cache.requiresMultipleFrames(OriginalImage.GIF,true));
         check(cache.accepts(OriginalImage.WEBP,false) && cache.needsFrameStructure(OriginalImage.WEBP,false)
                 && cache.requiresMultipleFrames(OriginalImage.WEBP,false) && !cache.accepts(OriginalImage.JPEG,false)
-                && !cache.accepts(OriginalImage.PNG,true) && !cache.accepts(null,false));
+                && !cache.accepts(null,false));
+        checkPngSources();
         check(albums.accepts(OriginalImage.PNG,true) && albums.needsFrameStructure(OriginalImage.PNG,true)
                 && !albums.requiresMultipleFrames(OriginalImage.WEBP,false) && !albums.accepts(OriginalImage.JPEG,true));
         check(OriginalImage.GIF.equals(OriginalImage.mime(ascii("GIF89a"), 6)));
@@ -84,6 +130,6 @@ public final class OriginalImageTest {
         byte[] withMetadata = meta.toByteArray();
         write32(withMetadata, 4, withMetadata.length - 8);
         check(!animated(withMetadata));
-        System.out.println("PASS: image signatures, decodable WebP fixtures, true multi-frame structure and malformed/fake chunks");
+        System.out.println("PASS: image signatures, WebP structure, APNG source filters and bounded static PNG reads");
     }
 }
