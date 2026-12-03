@@ -1,9 +1,9 @@
 {
-  "version": "1.6.2",
-  "notes": "首页可直接打开原版 Shizuku 的旧微信缓存 GIF 来源，另可扫描微信公开图片。爱心原件单独分类，支持批量导入、预览和导出。",
+  "version": "1.6.3",
+  "notes": "首页新增一键配对并连接 Shizuku。首次可在通知中输入系统六位配对码，已配对的手机自动发现本机端口并启动官方 Shizuku，首页显示连接与授权状态。",
   "android": {
-    "versionCode": 12,
-    "sha256": "40c57a6e9d0cbc5f640cf2fe3a9859d4c53efe65f875265166964d0a44493539",
-    "url": "1.6.2/StickerPocket.apk"
+    "versionCode": 13,
+    "sha256": "0f8cc91732f15467e09ef02d20e84161d06d64026870ea91fce8dd0638817217",
+    "url": "1.6.3/StickerPocket.apk"
   }
 }

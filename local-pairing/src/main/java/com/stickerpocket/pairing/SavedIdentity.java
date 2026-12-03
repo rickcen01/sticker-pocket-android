@@ -81,6 +81,10 @@ final class SavedIdentity {
         return new AtomicFile(new File(app.getNoBackupFilesDir(), "local-pairing-identity-v1"));
     }
 
+    static boolean hasRecord(Context app) {
+        return file(app).getBaseFile().isFile();
+    }
+
     private static KeyStore keyStore() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);

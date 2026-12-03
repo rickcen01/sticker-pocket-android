@@ -10,7 +10,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-/** One TLS connection, one foreground-requested public reader, no interactive stream. */
+/** One authenticated loopback connection for a fixed, user-requested startup action. */
 final class PublicReaderTransport {
     private static final int CNXN = 0x4e584e43, STLS = 0x534c5453, OPEN = 0x4e45504f;
     private static final int OKAY = 0x59414b4f, WRTE = 0x45545257, CLSE = 0x45534c43;
@@ -22,6 +22,25 @@ final class PublicReaderTransport {
     private PublicReaderTransport() {}
 
     static void start(Socket socket, KeyPair identity, String baseApk, String nonce) throws IOException {
+        // Wait for the public reader's post-handoff marker before disconnecting.
+        String launch = "exec:trap '' HUP; ( CLASSPATH='" + baseApk
+                + "' /system/bin/setsid /system/bin/nohup /system/bin/app_process "
+                + "/system/bin com.stickerpocket.app.EmbeddedPublicServer " + nonce
+                + " </dev/null 2>/dev/null & ) | { IFS= read -r marker && "
+                + "[ \"$marker\" = '" + ACCEPTED + "' ] && echo " + ACCEPTED + "; }\0";
+        request(socket, identity, launch, ACCEPTED);
+    }
+
+    static void startManager(Socket socket, KeyPair identity, java.io.File verifiedStarter) throws IOException {
+        String marker = "pocket-manager-start";
+        // Android owns this verified installation path. A live manager must not be restarted.
+        String launch = "exec:if /system/bin/pidof shizuku_server >/dev/null; then echo " + marker
+                + "; elif '" + verifiedStarter.getAbsolutePath() + "' </dev/null >/dev/null 2>&1; then echo "
+                + marker + "; fi\0";
+        request(socket, identity, launch, marker);
+    }
+
+    private static void request(Socket socket, KeyPair identity, String launch, String expected) throws IOException {
         DataInputStream input = new DataInputStream(socket.getInputStream());
         OutputStream output = socket.getOutputStream();
         write(output, CNXN, 0x01000001, MAX_PAYLOAD, ascii("host::\0"));
@@ -38,14 +57,6 @@ final class PublicReaderTransport {
         if (connected.command != CNXN || connected.first < TLS_VERSION || connected.second < 4096)
             throw invalid();
 
-        // Both variable fields were derived or validated by LocalActivation. No shell input stream is exposed.
-        // Set SIGHUP disposition in the parent before forking. Waiting for the child's fixed
-        // post-handoff marker also guarantees that it entered its own session before disconnect.
-        String launch = "exec:trap '' HUP; ( CLASSPATH='" + baseApk
-                + "' /system/bin/setsid /system/bin/nohup /system/bin/app_process "
-                + "/system/bin com.stickerpocket.app.EmbeddedPublicServer " + nonce
-                + " </dev/null 2>/dev/null & ) | { IFS= read -r marker && "
-                + "[ \"$marker\" = '" + ACCEPTED + "' ] && echo " + ACCEPTED + "; }\0";
         write(output, OPEN, LOCAL_ID, 0, ascii(launch));
         Frame ready = read(input);
         if (ready.command != OKAY || ready.first == 0 || ready.second != LOCAL_ID || ready.data.length != 0)
@@ -57,7 +68,7 @@ final class PublicReaderTransport {
             if (frame.first != remoteId || frame.second != LOCAL_ID) throw invalid();
             if (frame.command == CLSE && frame.data.length == 0) {
                 String marker = new String(reply.toByteArray(), StandardCharsets.US_ASCII);
-                if (!marker.equals(ACCEPTED + "\n") && !marker.equals(ACCEPTED + "\r\n"))
+                if (!marker.equals(expected + "\n") && !marker.equals(expected + "\r\n"))
                     throw invalid();
                 write(output, CLSE, LOCAL_ID, remoteId, EMPTY);
                 return;

@@ -50,6 +50,20 @@ public final class LocalActivation {
         private StartException(StartFailure stage) { super(stage.message); this.stage = stage; }
     }
 
+    /** Indicates that the encrypted local pairing record exists. Starting validates its contents. */
+    public static boolean hasIdentity(Context context) throws IOException {
+        return SavedIdentity.hasRecord(owner(context));
+    }
+
+    /** Read-only attestation of the launcher in the currently installed official package. */
+    static File verifiedOfficialShizukuStarter(Context context) throws IOException {
+        return OfficialShizukuInstallation.verify(owner(context));
+    }
+
+    public static int officialManagerUid(Context context) throws IOException {
+        return OfficialShizukuInstallation.trustedManager(owner(context).getPackageManager()).applicationInfo.uid;
+    }
+
     public static void pair(Context context, int port, String code) throws Exception {
         if (code == null || !code.matches("[0-9]{6}")) throw new IOException("请输入系统显示的六位配对码。");
         checkPort(port);
@@ -87,6 +101,18 @@ public final class LocalActivation {
         if (info.uid != Process.myUid() || base == null || !base.equals(owner.getApplicationInfo().sourceDir)
                 || !base.matches("/(?:data/app|mnt/expand/[a-fA-F0-9-]{36}/app)/(?:[a-zA-Z0-9_~+=-]+/)*com\\.stickerpocket\\.app-[a-zA-Z0-9_~+=-]+/base\\.apk")
                 || !base.equals(new File(base).getCanonicalPath())) throw new IOException("当前安装路径不受支持。");
+        startLocal(owner, port, base, nonce, null);
+    }
+
+    /** Launches the installed manager. The Android client must separately check its Binder and permission. */
+    public static void startOfficialShizuku(Context context, int port) throws Exception {
+        checkPort(port);
+        Context app = owner(context);
+        File starter = verifiedOfficialShizukuStarter(app);
+        startLocal(app, port, null, null, starter);
+    }
+
+    private static void startLocal(Context owner, int port, String base, String nonce, File starter) throws IOException {
         begin();
         StartFailure stage = StartFailure.READ_IDENTITY;
         AtomicBoolean expired = new AtomicBoolean();
@@ -99,7 +125,8 @@ public final class LocalActivation {
                 try {
                     connect(socket, port);
                     stage = StartFailure.SESSION;
-                    PublicReaderTransport.start(socket, identity, base, nonce);
+                    if (starter == null) PublicReaderTransport.start(socket, identity, base, nonce);
+                    else PublicReaderTransport.startManager(socket, identity, starter);
                 } finally { timeout.cancel(false); }
             }
         } catch (StartException known) {

@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.ContentObserver;
 import android.graphics.Color;
 import android.net.Uri;
@@ -33,6 +34,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import rikka.shizuku.Shizuku;
 import static com.stickerpocket.app.PocketUi.*;
 
 public class MainActivity extends Activity {
@@ -49,6 +51,9 @@ public class MainActivity extends Activity {
     private LinearLayout chips;
     TextView count;
     private Button serviceButton;
+    private TextView shizukuState;
+    private final Shizuku.OnBinderReceivedListener shizukuConnected = this::showShizukuState;
+    private final Shizuku.OnBinderDeadListener shizukuDisconnected = this::showShizukuState;
     private ListView library;
 
     @Override public void onCreate(Bundle saved) {
@@ -90,6 +95,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        if (shizukuState != null) {
+            Shizuku.addBinderReceivedListenerSticky(shizukuConnected);
+            Shizuku.addBinderDeadListener(shizukuDisconnected);
+        }
         getContentResolver().registerContentObserver(Uri.parse("content://" + getPackageName() + ".stickers"),
                 true, observer);
     }
@@ -97,10 +106,15 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (serviceButton != null) serviceButton.setText(serviceEnabled() ? "管理悬浮球" : "开启悬浮球");
+        showShizukuState();
         refresh();
     }
 
     @Override protected void onStop() {
+        if (shizukuState != null) {
+            Shizuku.removeBinderReceivedListener(shizukuConnected);
+            Shizuku.removeBinderDeadListener(shizukuDisconnected);
+        }
         getContentResolver().unregisterContentObserver(observer);
         super.onStop();
     }
@@ -156,9 +170,16 @@ public class MainActivity extends Activity {
         art.setImageResource(R.drawable.pocket_art);
         art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         hero.addView(art, dp(this, getResources().getConfiguration().screenWidthDp < 360 ? 70 : 100), dp(this, 110));
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            head.addView(button(this, "一键配对并连接 Shizuku", PURPLE, WHITE,
+                    v -> startActivity(new Intent(this, QuickConnectActivity.class))));
+            shizukuState = text(this, "", 14, MUTED, false);
+            shizukuState.setGravity(Gravity.CENTER);
+            head.addView(shizukuState, gap(this, -1, -2, 5));
+        }
         head.addView(button(this, "微信缓存 GIF（旧版）", LILAC, PURPLE,
                 v -> startActivity(new Intent(this, ShizukuImportActivity.class)
-                        .setAction(ShizukuImportActivity.LEGACY_WECHAT))));
+                        .setAction(ShizukuImportActivity.LEGACY_WECHAT))), gap(this, -1, -2, 8));
         head.addView(hero, gap(this, -1, -2, 8));
         head.addView(button(this, "微信爱心表情", LILAC, PURPLE,
                 v -> startActivity(new Intent(this, WechatHeartsActivity.class))), gap(this, -1, -2, 8));
@@ -181,6 +202,16 @@ public class MainActivity extends Activity {
         scroll.addView(chips);
         head.addView(scroll, gap(this, -1, -2, 7));
         return head;
+    }
+
+    private void showShizukuState() {
+        if (shizukuState == null) return;
+        String status = "Shizuku 未连接";
+        try {
+            if (Shizuku.pingBinder()) status = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+                    ? "Shizuku 已连接并授权" : "Shizuku 已连接，等待授权";
+        } catch (RuntimeException disconnected) { /* Binder state may change during a service restart. */ }
+        shizukuState.setText(status);
     }
 
     private void refresh() {

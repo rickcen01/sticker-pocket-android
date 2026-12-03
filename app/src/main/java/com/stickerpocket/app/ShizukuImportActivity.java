@@ -67,6 +67,7 @@ public final class ShizukuImportActivity extends Activity {
     private static final int PAGE_SIZE = 20;
     private static final int AUTH = 782;
     private static final int EMBEDDED_SETUP = 786;
+    private static final int CONNECT_MANAGER = 787;
     private Session session;
     private TextView state, result;
     private Button allow, manager;
@@ -145,8 +146,11 @@ public final class ShizukuImportActivity extends Activity {
             legacyAction = button(this, "重新扫描", PURPLE, WHITE, v -> {
                 session.requestedLegacy = true;
                 session.askedLegacyGrant = false;
-                if (!session.ready && !session.needsGrant && hasExternalManager) openManager();
-                else continueLegacy();
+                if (session.ready || session.needsGrant) continueLegacy();
+                else if (Build.VERSION.SDK_INT >= 30) {
+                    session.requestedLegacy = false;
+                    startActivityForResult(new Intent(this, QuickConnectActivity.class), CONNECT_MANAGER);
+                } else openManager();
             });
             header.addView(legacyAction, gap(this, -1, -2, 8));
         } else if (wechatMode) {
@@ -297,7 +301,8 @@ public final class ShizukuImportActivity extends Activity {
         if (legacyMode) {
             boolean available = hasExternalManager;
             legacyState.setText(available ? session.connectionText : "当前没有发现可用的独立 Shizuku 管理器，旧版来源暂不可用。");
-            legacyAction.setText(session.ready ? "重新扫描" : session.needsGrant ? "请求 Shizuku 授权" : "打开已安装的 Shizuku");
+            legacyAction.setText(session.ready ? "重新扫描" : session.needsGrant ? "请求 Shizuku 授权"
+                    : Build.VERSION.SDK_INT >= 30 ? "一键配对并连接" : "打开已安装的 Shizuku");
             legacyAction.setVisibility(available ? View.VISIBLE : View.GONE);
             enable(legacyAction, !session.collecting && !session.busy);
             if (available && session.requestedLegacy && hasWindowFocus()
@@ -472,6 +477,11 @@ public final class ShizukuImportActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int code, Intent data) {
         super.onActivityResult(request, code, data);
+        if (request == CONNECT_MANAGER) {
+            session.requestedLegacy = false;
+            session.refresh();
+            return;
+        }
         if (request == EMBEDDED_SETUP) {
             leftMediaView = false;
             if (!wechatMode && code == RESULT_OK) choosePublicSource();
