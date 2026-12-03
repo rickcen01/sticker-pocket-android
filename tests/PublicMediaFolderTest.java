@@ -9,6 +9,7 @@ public final class PublicMediaFolderTest {
                 "public-downloads", List.of("Download"),
                 "public-pictures", List.of("Pictures"),
                 "public-wechat", List.of("Android/media/com.tencent.mm", "Pictures/WeiXin"),
+                "public-wechat-originals", List.of("Android/media/com.tencent.mm", "Pictures/WeiXin", "Download/WeiXin"),
                 "public-qq", List.of("Android/media/com.tencent.mobileqq", "Pictures/QQ"),
                 "public-douyin", List.of("Android/media/com.ss.android.ugc.aweme", "DCIM/Douyin"));
         if (expected.size() != PublicMediaFolder.values().length) throw new AssertionError("Source count changed");

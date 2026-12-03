@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
     <queries>
+        <package android:name="com.tencent.mm"/>
         <package android:name="moe.shizuku.privileged.api"/>
         <package android:name="com.ss.android.ugc.aweme"/>
     </queries>
@@ -22,6 +23,7 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <activity android:name=".EmbeddedSetupActivity" android:exported="false"/>
         <activity android:name=".ShizukuImportActivity" android:exported="false"/>
+        <activity android:name=".WechatHeartsActivity" android:exported="false"/>
         <activity android:name=".UpdateActivity" android:exported="false"/>
         <activity android:name=".KeyboardSetupActivity" android:exported="false"
             android:taskAffinity="com.stickerpocket.app.quicksettings" android:excludeFromRecents="true"/>

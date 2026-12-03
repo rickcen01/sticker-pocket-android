@@ -7,6 +7,8 @@ import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
 import android.os.UserHandle;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -31,7 +33,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-/** Read-only, descriptor-checked GIF scans shared by the two independently authorized services. */
+/** Read-only, descriptor-checked image scans shared by the two independently authorized services. */
 abstract class ScopedGifFiles extends IStickerFiles.Stub {
     private static final long MAX_BYTES = 40L * 1024 * 1024;
     private static final int MAX_DEPTH = 32, MAX_VISITS = 100_000, MAX_MATCHES = 1_000;
@@ -48,6 +50,8 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
 
     // Only the embedded public service supplies a group of fixed, shared-storage roots.
     List<String> publicFolders(String source) { return Collections.emptyList(); }
+
+    boolean includesOriginalImages(String source) { return false; }
 
     private void checkCaller() {
         if (clientUid >= 0 && Binder.getCallingUid() != clientUid) {
@@ -75,7 +79,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             // This system-managed alias selects this Android user's primary shared storage.
             // A UserService is not an Android app process and has no usable StorageManager context.
             Path storage = Paths.get("/sdcard").toRealPath();
-            Scan scan = new Scan(storage, folders, publicSource, owner, animatedOnly, modifiedSinceMillis);
+            Scan scan = new Scan(storage, folders, publicSource, includesOriginalImages(source), owner, animatedOnly, modifiedSinceMillis);
             String token = UUID.randomUUID().toString();
             sessions.put(token, scan);
             return token;
@@ -107,9 +111,17 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
     }
 
     @Override public synchronized ParcelFileDescriptor openGif(String token, String id) {
+        return openSelected(token, id, true);
+    }
+
+    @Override public synchronized ParcelFileDescriptor openOriginal(String token, String id) {
+        return openSelected(token, id, false);
+    }
+
+    private ParcelFileDescriptor openSelected(String token, String id, boolean gifOnly) {
         Scan scan = require(token);
         Candidate selected = scan.matches.get(id);
-        if (selected == null) return null;
+        if (selected == null || gifOnly && !OriginalImage.GIF.equals(selected.mime)) return null;
         // A thumbnail or an import can be the first reopen of a just-created shared file.
         // Retry a transient I/O failure once. A changed file must be selected in a fresh scan.
         for (int attempt = 0; attempt < 2; attempt++) {
@@ -129,7 +141,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
         try {
             fd = openExact(selected.path, selected.path);
             StructStat stat = Os.fstat(fd.getFileDescriptor());
-            if (!selected.sameFile(stat) || !gif(fd, stat)) return null;
+            if (!selected.sameFile(stat) || !selected.mime.equals(contentType(fd, stat))) return null;
             ParcelFileDescriptor result = fd;
             fd = null;
             return result; // AIDL transfers this read-only descriptor to the caller.
@@ -180,7 +192,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
     private static final class Scan {
         final Path displayRoot;
         final int owner;
-        final boolean animatedOnly;
+        final boolean animatedOnly, originals;
         final long modifiedSince;
         // Each readable root owns a DFS stack. Counters, limits and candidate IDs belong to the whole scan.
         final ArrayDeque<ArrayDeque<Directory>> trees = new ArrayDeque<>();
@@ -192,10 +204,11 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
         Pending pending;
         boolean limited;
 
-        Scan(Path storage, List<String> folders, boolean publicSource,
+        Scan(Path storage, List<String> folders, boolean publicSource, boolean originals,
              int owner, boolean animatedOnly, long modifiedSince) throws IOException {
             displayRoot = publicSource ? storage : storage.resolve(folders.get(0));
             this.owner = owner;
+            this.originals = originals;
             this.animatedOnly = animatedOnly;
             this.modifiedSince = modifiedSince;
             for (String folder : folders) {
@@ -256,15 +269,20 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
                     ParcelFileDescriptor fd = openExact(entry, path);
                     try {
                         stat = Os.fstat(fd.getFileDescriptor());
-                        if ((modifiedSince == 0 || modifiedMillis(stat) >= modifiedSince) && gif(fd, stat)) {
-                            Candidate candidate = new Candidate(path, stat);
-                            if (animatedOnly) {
-                                pending = new Pending(candidate, fd);
-                                fd = null; // Kept across Binder pages, closed on completion or closeScan.
-                            } else {
-                                add(page, candidate);
-                            }
+                        if (modifiedSince > 0 && modifiedMillis(stat) < modifiedSince) return;
+                        String mime = contentType(fd, stat);
+                        boolean gif = OriginalImage.GIF.equals(mime);
+                        boolean webp = OriginalImage.WEBP.equals(mime);
+                        if (mime == null || !originals && !gif || animatedOnly && !gif && !webp) return;
+                        Candidate candidate = new Candidate(path, stat, mime);
+                        if (originals && (!decodable(fd, mime) || !candidate.sameFile(Os.fstat(fd.getFileDescriptor())))) {
+                            skipped++;
+                            return;
                         }
+                        if (gif && (animatedOnly || originals) || webp) {
+                            pending = new Pending(candidate, fd);
+                            fd = null; // Kept across Binder pages, closed on completion or closeScan.
+                        } else add(page, candidate);
                     } finally {
                         closeQuietly(fd);
                     }
@@ -285,7 +303,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
                 }
                 if (!pending.reader.complete()) return;
                 if (!pending.candidate.sameFile(Os.fstat(pending.fd.getFileDescriptor()))) throw new IOException();
-                if (pending.reader.animated()) add(page, pending.candidate);
+                if (!animatedOnly || pending.reader.animated()) add(page, pending.candidate);
             } catch (IOException | ErrnoException | SecurityException e) {
                 unverified++;
             }
@@ -297,19 +315,22 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             if (!listed.add(file.path)) return;
             String id = UUID.randomUUID().toString();
             matches.put(id, file);
-            page.add(id, file.path.getFileName().toString(), displayRoot.relativize(file.path).toString(), file.size, file.modified);
+            page.add(id, file.path.getFileName().toString(), displayRoot.relativize(file.path).toString(),
+                    file.size, file.modified, file.mime);
         }
     }
 
     private static final class Pending implements Closeable {
         final Candidate candidate;
         final ParcelFileDescriptor fd;
-        final GifFrameProbe reader;
+        final FrameProbe reader;
 
         Pending(Candidate candidate, ParcelFileDescriptor fd) {
             this.candidate = candidate;
             this.fd = fd;
-            reader = new GifFrameProbe(new ParcelFileDescriptor.AutoCloseInputStream(fd));
+            ParcelFileDescriptor.AutoCloseInputStream input = new ParcelFileDescriptor.AutoCloseInputStream(fd);
+            reader = OriginalImage.WEBP.equals(candidate.mime)
+                    ? new WebpFrameProbe(input, candidate.size) : new GifFrameProbe(input);
         }
 
         @Override public void close() throws IOException { reader.close(); }
@@ -375,21 +396,41 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
         return Paths.get("/proc/self/fd/" + fd.getFd());
     }
 
-    private static boolean gif(ParcelFileDescriptor fd, StructStat stat) throws IOException, ErrnoException {
+    private static String contentType(ParcelFileDescriptor fd, StructStat stat) throws IOException, ErrnoException {
         if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1
-                || stat.st_size < 6 || stat.st_size > MAX_BYTES) return false;
-        byte[] bytes = new byte[6];
-        return Os.pread(fd.getFileDescriptor(), bytes, 0, bytes.length, 0) == bytes.length
-                && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8'
-                && (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a';
+                || stat.st_size < 6 || stat.st_size > MAX_BYTES) return null;
+        byte[] prefix = new byte[(int) Math.min(12L, stat.st_size)];
+        if (Os.pread(fd.getFileDescriptor(), prefix, 0, prefix.length, 0) != prefix.length) return null;
+        return OriginalImage.mime(prefix, prefix.length);
+    }
+
+    private static boolean decodable(ParcelFileDescriptor fd, String expectedMime) throws ErrnoException {
+        FileDescriptor descriptor = fd.getFileDescriptor();
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFileDescriptor(descriptor, null, bounds);
+        int largest = Math.max(bounds.outWidth, bounds.outHeight);
+        if (!expectedMime.equals(bounds.outMimeType) || bounds.outWidth <= 0 || bounds.outHeight <= 0
+                || largest > 16_384 || (long) bounds.outWidth * bounds.outHeight > 40_000_000L) return false;
+        BitmapFactory.Options scaled = new BitmapFactory.Options();
+        scaled.inSampleSize = 1;
+        while (largest / scaled.inSampleSize > 128) scaled.inSampleSize *= 2;
+        Os.lseek(descriptor, 0, OsConstants.SEEK_SET);
+        Bitmap first = BitmapFactory.decodeFileDescriptor(descriptor, null, scaled);
+        if (first == null) return false;
+        first.recycle();
+        Os.lseek(descriptor, 0, OsConstants.SEEK_SET);
+        return true;
     }
 
     private static final class Candidate {
         final Path path;
+        final String mime;
         final long device, inode, size, modified, changed, modifiedNs, changedNs;
 
-        Candidate(Path path, StructStat stat) {
+        Candidate(Path path, StructStat stat, String mime) {
             this.path = path;
+            this.mime = mime;
             device = stat.st_dev;
             inode = stat.st_ino;
             size = stat.st_size;
@@ -413,13 +454,15 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
 
     private static final class Page {
         final ArrayList<String> ids = new ArrayList<>(), names = new ArrayList<>(), paths = new ArrayList<>();
+        final ArrayList<String> mimeTypes = new ArrayList<>();
         final long[] sizes = new long[PAGE_MATCHES];
         final long[] modified = new long[PAGE_MATCHES];
 
-        void add(String id, String name, String relative, long size, long modifiedMillis) {
+        void add(String id, String name, String relative, long size, long modifiedMillis, String mime) {
             sizes[ids.size()] = size;
             modified[ids.size()] = modifiedMillis;
             ids.add(id);
+            mimeTypes.add(mime);
             names.add(label(name, 150));
             // Preserve the source prefix as well as the filename on long paths.
             String path = label(relative, Integer.MAX_VALUE);
@@ -432,16 +475,20 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             if (scan.openedRoots == 0) status = "所选来源的目录均不存在或不可读。";
             else if (scan.limited) status = "已到本次查找上限，目录尚未查完。";
             else if (!done) status = "本页已查完，可继续查找。";
+            else if (scan.matches.isEmpty() && scan.originals) status = "所选公开目录中没有符合条件的可读原图。";
             else if (scan.matches.isEmpty()) status = scan.animatedOnly || scan.modifiedSince > 0
                     ? "该目录中未找到符合筛选条件的 GIF 原件。" : "该目录中未找到可读的 GIF 原件。";
             else status = "已查完所选目录。";
             if (!scan.unavailable.isEmpty()) status += " 未能读取 " + String.join("、", scan.unavailable) + "。";
             if (scan.skipped > 0) status += " 已跳过受限、超大或无法检查的条目 " + scan.skipped + " 个。";
-            if (scan.unverified > 0) status += " 有 " + scan.unverified + " 个 GIF 无法确认帧结构，已跳过。";
+            if (scan.unverified > 0) status += " 有 " + scan.unverified
+                    + (scan.originals ? " 个文件无法确认帧结构，已跳过。" : " 个 GIF 无法确认帧结构，已跳过。");
+            if (scan.originals && scan.animatedOnly) status += " 动图筛选支持多帧 GIF 和 WebP，APNG 可在全部原图中查看。";
             Bundle data = new Bundle();
             data.putStringArrayList("ids", ids);
             data.putStringArrayList("names", names);
             data.putStringArrayList("relativePaths", paths);
+            data.putStringArrayList("mimeTypes", mimeTypes);
             data.putLongArray("sizes", java.util.Arrays.copyOf(sizes, ids.size()));
             data.putLongArray("modified", java.util.Arrays.copyOf(modified, ids.size()));
             data.putBoolean("done", done);

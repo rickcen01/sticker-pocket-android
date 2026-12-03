@@ -9,5 +9,6 @@ interface IStickerFiles {
     ParcelFileDescriptor openGif(String session, String id) = 2;
     void closeScan(String session) = 3;
     String startFilteredScan(String source, boolean animatedOnly, long modifiedSinceMillis) = 4;
+    ParcelFileDescriptor openOriginal(String session, String id) = 5;
     void destroy() = 16777114;
 }

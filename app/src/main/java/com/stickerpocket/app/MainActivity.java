@@ -35,8 +35,8 @@ import java.util.concurrent.Executors;
 
 import static com.stickerpocket.app.PocketUi.*;
 
-public final class MainActivity extends Activity {
-    private static final int PICK_GIF = 41, PICK_IMAGE = 42, EXPORT = 43;
+public class MainActivity extends Activity {
+    private static final int PICK_GIF = 41, PICK_IMAGE = 42, EXPORT = 43, CONFIRM_HEARTS = 44;
     private static final ExecutorService FILES = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ContentObserver observer = new ContentObserver(main) {
@@ -47,7 +47,7 @@ public final class MainActivity extends Activity {
     private int refreshVersion;
     private LibraryRows rows;
     private LinearLayout chips;
-    private TextView count;
+    TextView count;
     private Button serviceButton;
     private ListView library;
 
@@ -96,8 +96,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        boolean enabled = serviceEnabled();
-        serviceButton.setText(enabled ? "管理悬浮球" : "开启悬浮球");
+        if (serviceButton != null) serviceButton.setText(serviceEnabled() ? "管理悬浮球" : "开启悬浮球");
         refresh();
     }
 
@@ -117,7 +116,9 @@ public final class MainActivity extends Activity {
         state.putString("exportId", exportId);
     }
 
-    private LinearLayout toolbar() {
+    boolean heartLibrary() { return false; }
+
+    LinearLayout toolbar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         pad(bar, 18, 10, 18, 8);
@@ -134,7 +135,7 @@ public final class MainActivity extends Activity {
         return bar;
     }
 
-    private LinearLayout header() {
+    LinearLayout header() {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.VERTICAL);
         pad(head, 18, 6, 18, 5);
@@ -145,17 +146,23 @@ public final class MainActivity extends Activity {
         LinearLayout copy = new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
         hero.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-        copy.addView(text(this, "聊天里的 GIF", 23, WHITE, true));
-        TextView heroBody = text(this, "按时间筛选最近的动图，一次收藏多张 GIF 原件。", 14, 0xffeeeafc, false);
+        copy.addView(text(this, "微信保存的图片", 23, WHITE, true));
+        TextView heroBody = text(this, "查找微信公开保存的动图和静态图片，挑选原件加入收藏。", 14, 0xffeeeafc, false);
         heroBody.setLineSpacing(dp(this, 2), 1);
         copy.addView(heroBody, gap(this, -1, -2, 6));
-        copy.addView(button(this, "查找聊天 GIF", 0xfff6efdf, 0xff3d307c, v -> findChatGifs()),
+        copy.addView(button(this, "扫描微信公开图片", 0xfff6efdf, 0xff3d307c, v -> scanWechat()),
                 gap(this, -2, -2, 13));
         ImageView art = new ImageView(this);
         art.setImageResource(R.drawable.pocket_art);
         art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         hero.addView(art, dp(this, getResources().getConfiguration().screenWidthDp < 360 ? 70 : 100), dp(this, 110));
-        head.addView(hero, -1, -2);
+        head.addView(button(this, "微信缓存 GIF（旧版）", LILAC, PURPLE,
+                v -> startActivity(new Intent(this, ShizukuImportActivity.class)
+                        .setAction(ShizukuImportActivity.LEGACY_WECHAT))));
+        head.addView(hero, gap(this, -1, -2, 8));
+        head.addView(button(this, "微信爱心表情", LILAC, PURPLE,
+                v -> startActivity(new Intent(this, WechatHeartsActivity.class))), gap(this, -1, -2, 8));
+        head.addView(button(this, "查找聊天 GIF", LILAC, PURPLE, v -> findChatGifs()), gap(this, -1, -2, 8));
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             head.addView(button(this, "抖音原生附件设置", LILAC, PURPLE,
                     v -> launch(KeyboardSetupActivity.douyinSettings(this))), gap(this, -1, -2, 8));
@@ -190,6 +197,13 @@ public final class MainActivity extends Activity {
     }
 
     private void displayItems() {
+        if (heartLibrary()) {
+            ArrayList<StickerStore.Item> hearts = new ArrayList<>();
+            for (StickerStore.Item item : all) if (item.wechatHeart) hearts.add(item);
+            count.setText(hearts.size() + " 张");
+            rows.show(hearts, false, false);
+            return;
+        }
         count.setText(all.size() + " 张");
         chips.removeAllViews();
         addFilter("全部", "");
@@ -253,6 +267,10 @@ public final class MainActivity extends Activity {
 
     private void findChatGifs() { startActivity(new Intent(this, ShizukuImportActivity.class)); }
 
+    private void scanWechat() {
+        startActivity(new Intent(this, ShizukuImportActivity.class).setAction(ShizukuImportActivity.SCAN_WECHAT));
+    }
+
     void pick(boolean gifOnly) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(gifOnly ? "image/gif" : "image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -286,7 +304,8 @@ public final class MainActivity extends Activity {
         receive.putParcelableArrayListExtra(Intent.EXTRA_STREAM, items);
         receive.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         receive.putExtra("com.stickerpocket.app.GIF_ONLY", request == PICK_GIF);
-        startActivity(receive);
+        if (heartLibrary()) startActivityForResult(receive, CONFIRM_HEARTS);
+        else startActivity(receive);
     }
 
     void preview(StickerStore.Item item) { new StickerPreview(this, item).show(); }
@@ -323,6 +342,16 @@ public final class MainActivity extends Activity {
     }
 
     void delete(StickerStore.Item item, Runnable done) {
+        if (heartLibrary()) {
+            new AlertDialog.Builder(this).setTitle("从爱心分区移除？")
+                    .setMessage(item.name + "\n原件仍会保留在「我的收藏」。")
+                    .setNegativeButton("保留", null)
+                    .setPositiveButton("移出分区", (d, w) -> FILES.execute(() -> {
+                        boolean removed = StickerStore.removeHeart(this, item);
+                        main.post(() -> { if (!isDestroyed()) { done.run(); toast(removed ? "已移出爱心分区" : "移出失败"); refresh(); } });
+                    })).show();
+            return;
+        }
         new AlertDialog.Builder(this).setTitle("移除这个表情？").setMessage(item.name)
                 .setNegativeButton("保留", null).setPositiveButton("移除", (d, w) -> FILES.execute(() -> {
                     boolean removed = StickerStore.delete(this, item);

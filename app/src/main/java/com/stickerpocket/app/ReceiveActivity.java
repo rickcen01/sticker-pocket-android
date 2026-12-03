@@ -2,6 +2,7 @@ package com.stickerpocket.app;
 
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -32,7 +33,7 @@ public final class ReceiveActivity extends Activity {
     private TextView detail;
     private Button primary;
     private Button secondary;
-    private CheckBox gifChoice;
+    private CheckBox gifChoice, heartChoice;
     private ProgressBar progress;
 
     @Override protected void onCreate(Bundle state) {
@@ -55,6 +56,11 @@ public final class ReceiveActivity extends Activity {
                 problem = "无法读取本次分享，请回到原应用重试。";
             }
             job = new ImportJob(getApplicationContext(), uris, problem, gifOnly, lockedGif);
+            // Only our non-exported heart picker preselects this category. External senders
+            // cannot opt a user into it through intent extras, MIME type or package name.
+            boolean internalHearts = new ComponentName(this, WechatHeartsActivity.class).equals(getCallingActivity());
+            job.heart = state == null ? internalHearts : state.getBoolean("heart", internalHearts);
+            job.choseGifFilter = state != null && state.getBoolean("choseGifFilter");
         }
         buildView();
         job.host = this;
@@ -68,6 +74,8 @@ public final class ReceiveActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putBoolean("gifChoice", job.gifOnly);
+        state.putBoolean("heart", job.heart);
+        state.putBoolean("choseGifFilter", job.choseGifFilter);
     }
 
     @Override protected void onDestroy() {
@@ -146,7 +154,21 @@ public final class ReceiveActivity extends Activity {
             job.gifOnly = checked;
             render();
         });
+        gifChoice.setOnClickListener(v -> job.choseGifFilter = true);
         card.addView(gifChoice, spaced(10));
+        heartChoice = new CheckBox(this);
+        heartChoice.setText("归入微信爱心");
+        heartChoice.setTextColor(PocketUi.INK);
+        heartChoice.setTextSize(16);
+        heartChoice.setMinHeight(PocketUi.dp(this, 48));
+        heartChoice.setChecked(job.heart);
+        heartChoice.setOnCheckedChangeListener((button, checked) -> {
+            if (job.started) return;
+            job.heart = checked;
+            if (checked && !job.lockedGif && !job.choseGifFilter) gifChoice.setChecked(false);
+            render();
+        });
+        card.addView(heartChoice, spaced(2));
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(false);
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(PocketUi.PURPLE));
@@ -163,6 +185,7 @@ public final class ReceiveActivity extends Activity {
         progress.setVisibility(job.started && !job.finished ? View.VISIBLE : View.GONE);
         gifChoice.setVisibility(job.problem == null && !job.started && !job.lockedGif
                 ? View.VISIBLE : View.GONE);
+        heartChoice.setVisibility(job.problem == null && !job.started ? View.VISIBLE : View.GONE);
         if (job.problem != null) {
             title.setText("这次分享无法收藏");
             detail.setText(job.problem);
@@ -189,14 +212,15 @@ public final class ReceiveActivity extends Activity {
                         + (job.added + job.duplicates - job.gifs) + " 张。");
             }
             if (total > 1) lines.add(counts);
+            if (job.heart && job.added + job.duplicates > 0) lines.add("已归入「我导入的爱心原件」。");
             if (job.firstError != null) lines.add(job.firstError);
             detail.setText(android.text.TextUtils.join("\n", lines));
             primary.setText("返回原应用");
             primary.setOnClickListener(v -> finish());
             secondary.setVisibility(View.VISIBLE);
-            secondary.setText("打开表情库");
+            secondary.setText(job.heart ? "查看爱心原件" : "打开表情库");
             secondary.setOnClickListener(v -> {
-                startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                startActivity(new Intent(this, job.heart ? WechatHeartsActivity.class : MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
                 finish();
             });
@@ -231,7 +255,7 @@ public final class ReceiveActivity extends Activity {
         final Context app;
         final List<Uri> uris;
         final String problem;
-        boolean gifOnly;
+        boolean gifOnly, heart, choseGifFilter;
         final boolean lockedGif;
         final Handler main = new Handler(Looper.getMainLooper());
         ReceiveActivity host;
@@ -257,7 +281,7 @@ public final class ReceiveActivity extends Activity {
                 for (Uri uri : uris) {
                     if (cancelled) break;
                     try {
-                        StickerStore.Item item = StickerStore.addUri(app, uri, gifOnly);
+                        StickerStore.Item item = StickerStore.addUri(app, uri, gifOnly, heart);
                         main.post(() -> {
                             if (item.duplicate) duplicates++; else added++;
                             if (item.gifFrames > 0) gifs++;

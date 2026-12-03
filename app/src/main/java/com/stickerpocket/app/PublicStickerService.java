@@ -18,4 +18,8 @@ public final class PublicStickerService extends ScopedGifFiles {
     @Override List<String> publicFolders(String source) {
         return PublicMediaFolder.directoriesFor(source);
     }
+
+    @Override boolean includesOriginalImages(String source) {
+        return PublicMediaFolder.WECHAT_ORIGINALS.id.equals(source);
+    }
 }

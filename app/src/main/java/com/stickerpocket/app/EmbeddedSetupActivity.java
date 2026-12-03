@@ -29,6 +29,7 @@ import java.util.concurrent.Future;
 
 /** Foreground setup for the public shared-media reader on this device. */
 public final class EmbeddedSetupActivity extends Activity {
+    static final String RETURN_ON_CONNECT = "com.stickerpocket.app.RETURN_ON_CONNECT";
     private Setup setup;
     private LinearLayout page;
     private EditText pairPort, code, connectionPort;
@@ -164,6 +165,11 @@ public final class EmbeddedSetupActivity extends Activity {
         boolean ready = EmbeddedPublicProvider.isReady();
         boolean pending = EmbeddedPublicProvider.isPending();
         if (setup.operation == Operation.START && ready) setup.connected();
+        if (ready && getIntent().getBooleanExtra(RETURN_ON_CONNECT, false)) {
+            setResult(RESULT_OK);
+            if (!isFinishing()) finish();
+            return;
+        }
         boolean idle = setup.operation == Operation.IDLE;
         if (ready) state.setText("公开媒体服务已连接");
         else if (pending) state.setText("等待公开媒体服务握手");

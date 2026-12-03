@@ -127,6 +127,10 @@ final class LocalStickerFiles extends IStickerFiles.Stub {
         }
     }
 
+    @Override public ParcelFileDescriptor openOriginal(String token, String id) {
+        return openGif(token, id); // Local document and shared-image scans currently list GIF only.
+    }
+
     @Override public ParcelFileDescriptor openGif(String token, String id) {
         Scan scan = require(token);
         Entry entry;

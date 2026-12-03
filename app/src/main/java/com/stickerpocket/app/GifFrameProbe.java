@@ -1,14 +1,13 @@
 package com.stickerpocket.app;
 
 import java.io.BufferedInputStream;
-import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 
 /** Resumable GIF container parser. Compressed pixels and extension payloads are never scanned for tags. */
-final class GifFrameProbe implements Closeable {
+final class GifFrameProbe implements FrameProbe {
     private final DataInputStream input;
     private int screenWidth, screenHeight, frames, blocks;
     private boolean inData, imageData, hasPayload, complete;
@@ -17,10 +16,10 @@ final class GifFrameProbe implements Closeable {
         this.input = new DataInputStream(new BufferedInputStream(input, 16 * 1024));
     }
 
-    boolean complete() { return complete; }
-    boolean animated() { return complete && frames > 1; }
+    @Override public boolean complete() { return complete; }
+    @Override public boolean animated() { return complete && frames > 1; }
 
-    void step() throws IOException {
+    @Override public void step() throws IOException {
         // A typical 40 MiB GIF uses about 165,000 full data sub-blocks.
         if (++blocks > 500_000) throw new IOException();
         if (blocks == 1) {

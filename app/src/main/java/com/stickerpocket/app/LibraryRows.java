@@ -92,11 +92,14 @@ final class LibraryRows extends BaseAdapter {
         icon.setImageResource(R.drawable.empty_pocket);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         box.addView(icon, dp(activity, 48), dp(activity, 48));
-        String title = filtered ? (other ? "还没有其他图片" : "还没有 GIF 原件") : "口袋里还没有表情";
+        String title = activity.heartLibrary() ? "还没有导入爱心原件"
+                : filtered ? (other ? "还没有其他图片" : "还没有 GIF 原件") : "口袋里还没有表情";
         box.addView(text(activity, title, 18, INK, true), gap(activity, -2, -2, 9));
-        TextView copy = text(activity, "从手机导入，或通过系统分享收藏。", 14, MUTED, false);
+        TextView copy = text(activity, activity.heartLibrary() ? "可以导入已保存的原件，或在收到分享时勾选「归入微信爱心」。"
+                : "从手机导入，或通过系统分享收藏。", 14, MUTED, false);
         copy.setGravity(Gravity.CENTER);
         box.addView(copy, gap(activity, -2, -2, 7));
+        if (activity.heartLibrary()) return outer;
         box.addView(button(activity, other ? "选择图片" : "选择 GIF 原件", LILAC, PURPLE,
                 v -> activity.pick(!other)), gap(activity, -2, -2, 14));
         return outer;

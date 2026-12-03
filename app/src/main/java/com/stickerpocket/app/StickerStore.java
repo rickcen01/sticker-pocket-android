@@ -35,6 +35,7 @@ public final class StickerStore {
     private static final long MAX_PIXELS = 40_000_000L;
     private static final Pattern ID = Pattern.compile("[0-9a-f]{64}");
     private static final String STAGING = ".pending-";
+    private static final String WECHAT_HEART = "wechat-heart";
     private static final Object LOCK = new Object();
     private static File initializedRoot;
 
@@ -45,7 +46,7 @@ public final class StickerStore {
         public final File file;
         public final long size, addedAt;
         public final int width, height, gifFrames;
-        public final boolean duplicate;
+        public final boolean duplicate, wechatHeart;
 
         private Item(String id, String name, String mimeType, File file, long size, long addedAt,
                      int width, int height, int gifFrames, boolean duplicate) {
@@ -59,6 +60,7 @@ public final class StickerStore {
             this.height = height;
             this.gifFrames = gifFrames;
             this.duplicate = duplicate;
+            this.wechatHeart = new File(file.getParentFile(), WECHAT_HEART).isFile();
         }
     }
 
@@ -67,6 +69,10 @@ public final class StickerStore {
     }
 
     public static Item addUri(Context context, Uri uri, boolean gifOnly) throws IOException {
+        return addUri(context, uri, gifOnly, false);
+    }
+
+    static Item addUri(Context context, Uri uri, boolean gifOnly, boolean wechatHeart) throws IOException {
         String authority = uri == null ? null : uri.getAuthority();
         if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())
                 || authority == null || authority.isEmpty()
@@ -87,7 +93,7 @@ public final class StickerStore {
         }
         try (InputStream stream = resolver.openInputStream(uri)) {
             if (stream == null) throw new IOException("来源应用未提供图片文件。");
-            return add(context, stream, name, gifOnly);
+            return add(context, stream, name, gifOnly, wechatHeart);
         } catch (java.io.FileNotFoundException | SecurityException e) {
             throw new IOException("无法读取原图，请在来源应用重新分享或先保存到相册。", e);
         } catch (RuntimeException e) {
@@ -97,14 +103,14 @@ public final class StickerStore {
 
     /** The caller owns the input stream. Original bytes are never re-encoded. */
     public static Item add(Context context, InputStream stream, String suggestedName) throws IOException {
-        return add(context, stream, suggestedName, false);
+        return add(context, stream, suggestedName, false, false);
     }
 
     public static Item addGif(Context context, InputStream stream, String suggestedName) throws IOException {
-        return add(context, stream, suggestedName, true);
+        return add(context, stream, suggestedName, true, false);
     }
 
-    private static Item add(Context context, InputStream stream, String suggestedName, boolean gifOnly)
+    private static Item add(Context context, InputStream stream, String suggestedName, boolean gifOnly, boolean wechatHeart)
             throws IOException {
         if (stream == null) throw new IOException("未收到图片。");
         File root = library(context);
@@ -151,21 +157,42 @@ public final class StickerStore {
                 out.getFD().sync();
             }
             File target = new File(root, id);
+            Item stored;
             synchronized (LOCK) {
-                if (target.exists()) {
-                    Item existing = readItem(target, true);
-                    if (existing != null) return existing;
-                    // Recover a damaged record using the fresh copy supplied by the user.
-                    retire(target);
+                Item existing = target.exists() ? readItem(target, true) : null;
+                if (existing != null) {
+                    if (!wechatHeart || existing.wechatHeart) return existing;
+                    markHeart(target);
+                    stored = readItem(target, true);
+                    if (stored == null) throw new IOException("读取爱心原件记录失败。");
+                } else {
+                    if (target.exists()) retire(target);
+                    if (wechatHeart) markHeart(stage);
+                    if (!stage.renameTo(target)) throw new IOException("收藏失败，请检查可用空间后重试。");
+                    stored = new Item(id, name, image.outMimeType, new File(target, finalOriginal.getName()),
+                            size, addedAt, image.outWidth, image.outHeight, gifFrames, false);
                 }
-                if (!stage.renameTo(target)) throw new IOException("收藏失败，请检查可用空间后重试。");
             }
             notifyLibrary(context);
-            return new Item(id, name, image.outMimeType, new File(target, finalOriginal.getName()),
-                    size, addedAt, image.outWidth, image.outHeight, gifFrames, false);
+            return stored;
         } finally {
             removeDirectory(stage);
         }
+    }
+
+    private static void markHeart(File dir) throws IOException {
+        File marker = new File(dir, WECHAT_HEART);
+        if (!marker.createNewFile() && !marker.isFile()) throw new IOException("未能加入微信爱心分区。");
+    }
+
+    static boolean removeHeart(Context context, Item item) {
+        synchronized (LOCK) {
+            if (item == null || !ID.matcher(item.id).matches()) return false;
+            File dir = new File(new File(context.getFilesDir(), "stickers"), item.id);
+            if (!new File(dir, WECHAT_HEART).delete()) return false;
+        }
+        notifyLibrary(context);
+        return true;
     }
 
     public static List<Item> list(Context context) {

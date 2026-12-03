@@ -1,0 +1,78 @@
+package com.stickerpocket.app;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Base64;
+
+public final class OriginalImageTest {
+    // Actual 4x4 red/green/blue frames, encoded both lossless and lossy from synthetic solid colors.
+    private static final String LOSSLESS = "UklGRrQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAAJWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAAB1DAiP4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxDR//4HIqL/AQA=";
+    private static final String LOSSY = "UklGRhQBAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GSgAAAAAAAAAAAAMAAAMAAGQAAAJWUDggMgAAADABAJ0BKgQABAABQCYloAADcAD+8ut///mwP/bz/wR6Af//0uD//pcH//S4P/SkAAAAQU5NRkgAAAAAAAAAAAADAAADAABkAAAAVlA4IDAAAAA0AQCdASoEAAQAAAAmJaAAA3AA/vNpl//5sD/yD/5B9/v//00j/+mkf/00j5TQAABBTk1GRgAAAAAAAAAAAAMAAAMAAGQAAABWUDggLgAAADQBAJ0BKgQABAAAACYloAADcAD++1Xj//9Lg//6XB//0uD/0uD/+tXlV6yroAA=";
+    private static final String STILL = "UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ/Y/+ByKi/wEA";
+
+    private static byte[] ascii(String s) { return s.getBytes(StandardCharsets.US_ASCII); }
+
+    private static void write32(byte[] data, int at, int length) {
+        for (int i = 0; i < 4; i++) data[at + i] = (byte) (length >>> (8 * i));
+    }
+
+    private static boolean animated(byte[] data) throws IOException {
+        try (FrameProbe probe = new WebpFrameProbe(new ByteArrayInputStream(data), data.length)) {
+            while (!probe.complete()) {
+                probe.step(); // Stop and resume after every chunk, as on a Binder page boundary.
+            }
+            return probe.animated();
+        }
+    }
+
+    private static void damaged(byte[] input) throws IOException {
+        try {
+            animated(input);
+            throw new AssertionError("Accepted a broken WebP frame layout");
+        } catch (IOException expected) { }
+    }
+
+    private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+
+    public static void main(String[] args) throws IOException {
+        check(OriginalImage.GIF.equals(OriginalImage.mime(ascii("GIF89a"), 6)));
+        check(OriginalImage.JPEG.equals(OriginalImage.mime(new byte[]{-1,-40,-1}, 3)));
+        check(OriginalImage.PNG.equals(OriginalImage.mime(new byte[]{-119,80,78,71,13,10,26,10}, 8)));
+        check(OriginalImage.mime(ascii("RIFFABCDAVI "), 12) == null);
+        check(OriginalImage.mime(ascii("PNG image.GIF"), 12) == null);
+        check(OriginalImage.mime(ascii("GIF89a"), 5) == null);
+        byte[] lossless = Base64.getDecoder().decode(LOSSLESS);
+        check(OriginalImage.WEBP.equals(OriginalImage.mime(lossless, 12)));
+        check(animated(lossless) && animated(Base64.getDecoder().decode(LOSSY)));
+        check(!animated(Base64.getDecoder().decode(STILL)));
+        byte[] one = Arrays.copyOf(lossless, 92); // End of the first complete ANMF.
+        write32(one, 4, one.length - 8);
+        check(!animated(one));
+        byte[] bad = lossless.clone();
+        write32(bad, 48, 400_000); // First frame is larger than its RIFF.
+        damaged(bad);
+        bad = lossless.clone();
+        bad[76] = 0; // First VP8L frame has no valid signature.
+        damaged(bad);
+        bad = lossless.clone();
+        bad[58] = 100; // Frame width exceeds the VP8X canvas.
+        damaged(bad);
+        bad = lossless.clone();
+        bad[44] = 'X'; bad[92] = 'X'; bad[140] = 'X'; // ANMF-looking payload only within unknown top-level chunks.
+        damaged(bad);
+        damaged(Arrays.copyOf(lossless, lossless.length - 1));
+        // ANMF words in a metadata payload must never appear to be extra animation frames.
+        ByteArrayOutputStream meta = new ByteArrayOutputStream();
+        meta.write(one);
+        meta.write(ascii("XMP "));
+        meta.write(new byte[]{8,0,0,0});
+        meta.write(ascii("ANMFANMF"));
+        byte[] withMetadata = meta.toByteArray();
+        write32(withMetadata, 4, withMetadata.length - 8);
+        check(!animated(withMetadata));
+        System.out.println("PASS: image signatures, decodable WebP fixtures, true multi-frame structure and malformed/fake chunks");
+    }
+}

@@ -22,10 +22,11 @@ def jdk_tool(name):
 def main():
     root = Path(__file__).resolve().parents[1]
     source = root / "app/src/main/java/com/stickerpocket/app"
-    tests = ["GifFrameProbeTest", "LocalGifInputTest", "PublicMediaFolderTest"]
+    tests = ["GifFrameProbeTest", "LocalGifInputTest", "PublicMediaFolderTest", "OriginalImageTest"]
     with tempfile.TemporaryDirectory(prefix="sticker-gif-test-") as classes:
         subprocess.run([jdk_tool("javac"), "--release", "17", "-encoding", "UTF-8",
-                        "-d", classes, source / "GifFrameProbe.java", source / "LocalGifInput.java",
+                        "-d", classes, source / "FrameProbe.java", source / "GifFrameProbe.java", source / "LocalGifInput.java",
+                        source / "OriginalImage.java", source / "WebpFrameProbe.java",
                         source / "LocalDocumentScope.java", source / "PublicMediaFolder.java",
                         *(root / "tests" / (name + ".java") for name in tests)], check=True)
         for name in tests:
