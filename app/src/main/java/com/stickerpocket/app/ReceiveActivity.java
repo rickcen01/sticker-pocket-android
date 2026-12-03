@@ -13,6 +13,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -34,6 +35,7 @@ public final class ReceiveActivity extends Activity {
     private Button primary;
     private Button secondary;
     private CheckBox gifChoice, heartChoice;
+    private EditText chatSource;
     private ProgressBar progress;
 
     @Override protected void onCreate(Bundle state) {
@@ -61,6 +63,7 @@ public final class ReceiveActivity extends Activity {
             boolean internalHearts = new ComponentName(this, WechatHeartsActivity.class).equals(getCallingActivity());
             job.heart = state == null ? internalHearts : state.getBoolean("heart", internalHearts);
             job.choseGifFilter = state != null && state.getBoolean("choseGifFilter");
+            job.source = state == null ? "" : state.getString("chatSource", "");
         }
         buildView();
         job.host = this;
@@ -68,6 +71,7 @@ public final class ReceiveActivity extends Activity {
     }
 
     @Override public Object onRetainNonConfigurationInstance() {
+        if (!job.started) job.source = chatSource.getText().toString();
         return job;
     }
 
@@ -76,6 +80,7 @@ public final class ReceiveActivity extends Activity {
         state.putBoolean("gifChoice", job.gifOnly);
         state.putBoolean("heart", job.heart);
         state.putBoolean("choseGifFilter", job.choseGifFilter);
+        state.putString("chatSource", job.started ? job.source : chatSource.getText().toString());
     }
 
     @Override protected void onDestroy() {
@@ -131,6 +136,7 @@ public final class ReceiveActivity extends Activity {
         scroll.addView(frame, new ScrollView.LayoutParams(-1, -2));
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
+        card.setFocusableInTouchMode(true);
         PocketUi.pad(card, 24, 28, 24, 20);
         card.setBackground(PocketUi.shape(this, PocketUi.WHITE, 24));
         int width = getResources().getConfiguration().screenWidthDp > 540 ? PocketUi.dp(this, 480) : -1;
@@ -169,6 +175,11 @@ public final class ReceiveActivity extends Activity {
             render();
         });
         card.addView(heartChoice, spaced(2));
+        chatSource = new EditText(this);
+        chatSource.setSingleLine(true);
+        chatSource.setHint("聊天来源（选填联系人或群名）");
+        chatSource.setText(job.source);
+        card.addView(chatSource, spaced(6));
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(false);
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(PocketUi.PURPLE));
@@ -186,6 +197,7 @@ public final class ReceiveActivity extends Activity {
         gifChoice.setVisibility(job.problem == null && !job.started && !job.lockedGif
                 ? View.VISIBLE : View.GONE);
         heartChoice.setVisibility(job.problem == null && !job.started ? View.VISIBLE : View.GONE);
+        chatSource.setVisibility(job.problem == null && !job.started ? View.VISIBLE : View.GONE);
         if (job.problem != null) {
             title.setText("这次分享无法收藏");
             detail.setText(job.problem);
@@ -213,6 +225,7 @@ public final class ReceiveActivity extends Activity {
             }
             if (total > 1) lines.add(counts);
             if (job.heart && job.added + job.duplicates > 0) lines.add("已归入「我导入的爱心原件」。");
+            if (!job.source.isEmpty() && job.added + job.duplicates > 0) lines.add("聊天来源 · " + job.source);
             if (job.firstError != null) lines.add(job.firstError);
             detail.setText(android.text.TextUtils.join("\n", lines));
             primary.setText("返回原应用");
@@ -239,7 +252,11 @@ public final class ReceiveActivity extends Activity {
             detail.setText(selection + (job.gifOnly ? "本次只收藏实际格式为 GIF 的原文件。"
                     : "本次将收藏 GIF 和其他图片，均保留来源提供的原文件。"));
             primary.setText("收藏");
-            primary.setOnClickListener(v -> job.start());
+            primary.setOnClickListener(v -> {
+                try { job.source = ChatSources.clean(chatSource.getText().toString()); }
+                catch (IOException invalid) { chatSource.setError(invalid.getMessage()); return; }
+                job.start();
+            });
             secondary.setVisibility(View.VISIBLE);
             secondary.setText("取消");
             secondary.setOnClickListener(v -> finish());
@@ -256,6 +273,7 @@ public final class ReceiveActivity extends Activity {
         final List<Uri> uris;
         final String problem;
         boolean gifOnly, heart, choseGifFilter;
+        String source = "";
         final boolean lockedGif;
         final Handler main = new Handler(Looper.getMainLooper());
         ReceiveActivity host;
@@ -281,7 +299,7 @@ public final class ReceiveActivity extends Activity {
                 for (Uri uri : uris) {
                     if (cancelled) break;
                     try {
-                        StickerStore.Item item = StickerStore.addUri(app, uri, gifOnly, heart);
+                        StickerStore.Item item = StickerStore.addUri(app, uri, gifOnly, heart, source);
                         main.post(() -> {
                             if (item.duplicate) duplicates++; else added++;
                             if (item.gifFrames > 0) gifs++;

@@ -38,6 +38,17 @@ public final class OriginalImageTest {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
 
     public static void main(String[] args) throws IOException {
+        OriginalImage.Search old = OriginalImage.Search.GIF_ONLY, cache = OriginalImage.Search.WECHAT_ANIMATIONS;
+        OriginalImage.Search albums = OriginalImage.Search.PUBLIC_ORIGINALS;
+        check(old.accepts(OriginalImage.GIF,false) && !old.needsFrameStructure(OriginalImage.GIF,false));
+        check(!old.accepts(OriginalImage.WEBP,false) && !old.accepts(OriginalImage.PNG,true));
+        check(cache.accepts(OriginalImage.GIF,false) && cache.needsFrameStructure(OriginalImage.GIF,false)
+                && !cache.requiresMultipleFrames(OriginalImage.GIF,false) && cache.requiresMultipleFrames(OriginalImage.GIF,true));
+        check(cache.accepts(OriginalImage.WEBP,false) && cache.needsFrameStructure(OriginalImage.WEBP,false)
+                && cache.requiresMultipleFrames(OriginalImage.WEBP,false) && !cache.accepts(OriginalImage.JPEG,false)
+                && !cache.accepts(OriginalImage.PNG,true) && !cache.accepts(null,false));
+        check(albums.accepts(OriginalImage.PNG,true) && albums.needsFrameStructure(OriginalImage.PNG,true)
+                && !albums.requiresMultipleFrames(OriginalImage.WEBP,false) && !albums.accepts(OriginalImage.JPEG,true));
         check(OriginalImage.GIF.equals(OriginalImage.mime(ascii("GIF89a"), 6)));
         check(OriginalImage.JPEG.equals(OriginalImage.mime(new byte[]{-1,-40,-1}, 3)));
         check(OriginalImage.PNG.equals(OriginalImage.mime(new byte[]{-119,80,78,71,13,10,26,10}, 8)));

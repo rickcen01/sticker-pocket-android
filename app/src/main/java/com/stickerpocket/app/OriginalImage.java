@@ -5,6 +5,25 @@ final class OriginalImage {
     static final String GIF = "image/gif", JPEG = "image/jpeg", PNG = "image/png", WEBP = "image/webp";
     private static final byte[] PNG_SIGNATURE = {(byte) 137, 80, 78, 71, 13, 10, 26, 10};
 
+    enum Search {
+        GIF_ONLY, PUBLIC_ORIGINALS, WECHAT_ANIMATIONS;
+
+        boolean accepts(String mime, boolean moving) {
+            if (GIF.equals(mime)) return true;
+            if (WEBP.equals(mime)) return this != GIF_ONLY;
+            return this == PUBLIC_ORIGINALS && (PNG.equals(mime) || !moving && JPEG.equals(mime));
+        }
+
+        boolean needsFrameStructure(String mime, boolean moving) {
+            if (GIF.equals(mime)) return moving || this != GIF_ONLY;
+            return WEBP.equals(mime) || moving && PNG.equals(mime);
+        }
+
+        boolean requiresMultipleFrames(String mime, boolean moving) {
+            return moving || this == WECHAT_ANIMATIONS && WEBP.equals(mime);
+        }
+    }
+
     static String mime(byte[] prefix, int length) {
         if (length >= 6 && (ascii(prefix, 0, "GIF87a") || ascii(prefix, 0, "GIF89a"))) return GIF;
         if (length >= 3 && prefix[0] == (byte) 255 && prefix[1] == (byte) 216 && prefix[2] == (byte) 255) return JPEG;

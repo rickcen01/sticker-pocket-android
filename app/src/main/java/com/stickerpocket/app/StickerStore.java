@@ -23,6 +23,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -47,6 +48,7 @@ public final class StickerStore {
         public final long size, addedAt;
         public final int width, height, gifFrames;
         public final boolean duplicate, wechatHeart;
+        public final List<String> chatSources;
 
         private Item(String id, String name, String mimeType, File file, long size, long addedAt,
                      int width, int height, int gifFrames, boolean duplicate) {
@@ -61,6 +63,10 @@ public final class StickerStore {
             this.gifFrames = gifFrames;
             this.duplicate = duplicate;
             this.wechatHeart = new File(file.getParentFile(), WECHAT_HEART).isFile();
+            List<String> labels;
+            try { labels = ChatSources.read(file.getParentFile()); }
+            catch (IOException unreadable) { labels = Collections.emptyList(); }
+            this.chatSources = labels;
         }
     }
 
@@ -73,6 +79,10 @@ public final class StickerStore {
     }
 
     static Item addUri(Context context, Uri uri, boolean gifOnly, boolean wechatHeart) throws IOException {
+        return addUri(context, uri, gifOnly, wechatHeart, "");
+    }
+
+    static Item addUri(Context context, Uri uri, boolean gifOnly, boolean wechatHeart, String chatSource) throws IOException {
         String authority = uri == null ? null : uri.getAuthority();
         if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())
                 || authority == null || authority.isEmpty()
@@ -93,7 +103,7 @@ public final class StickerStore {
         }
         try (InputStream stream = resolver.openInputStream(uri)) {
             if (stream == null) throw new IOException("来源应用未提供图片文件。");
-            return add(context, stream, name, gifOnly, wechatHeart);
+            return add(context, stream, name, gifOnly, wechatHeart, chatSource);
         } catch (java.io.FileNotFoundException | SecurityException e) {
             throw new IOException("无法读取原图，请在来源应用重新分享或先保存到相册。", e);
         } catch (RuntimeException e) {
@@ -103,16 +113,26 @@ public final class StickerStore {
 
     /** The caller owns the input stream. Original bytes are never re-encoded. */
     public static Item add(Context context, InputStream stream, String suggestedName) throws IOException {
-        return add(context, stream, suggestedName, false, false);
+        return add(context, stream, suggestedName, false, false, "");
+    }
+
+    public static Item add(Context context, InputStream stream, String suggestedName, String chatSource) throws IOException {
+        return add(context, stream, suggestedName, false, false, chatSource);
     }
 
     public static Item addGif(Context context, InputStream stream, String suggestedName) throws IOException {
-        return add(context, stream, suggestedName, true, false);
+        return add(context, stream, suggestedName, true, false, "");
     }
 
-    private static Item add(Context context, InputStream stream, String suggestedName, boolean gifOnly, boolean wechatHeart)
+    public static Item addGif(Context context, InputStream stream, String suggestedName, String chatSource) throws IOException {
+        return add(context, stream, suggestedName, true, false, chatSource);
+    }
+
+    private static Item add(Context context, InputStream stream, String suggestedName, boolean gifOnly, boolean wechatHeart,
+                            String chatSource)
             throws IOException {
         if (stream == null) throw new IOException("未收到图片。");
+        String label = ChatSources.clean(chatSource);
         File root = library(context);
         File stage = Files.createTempDirectory(root.toPath(), STAGING).toFile();
         try {
@@ -161,13 +181,22 @@ public final class StickerStore {
             synchronized (LOCK) {
                 Item existing = target.exists() ? readItem(target, true) : null;
                 if (existing != null) {
-                    if (!wechatHeart || existing.wechatHeart) return existing;
-                    markHeart(target);
+                    boolean addHeart = wechatHeart && !existing.wechatHeart;
+                    boolean addLabel = !label.isEmpty() && !existing.chatSources.contains(label);
+                    if (!addHeart && !addLabel) return existing;
+                    if (addHeart) markHeart(target);
+                    try {
+                        if (addLabel) ChatSources.edit(target, Collections.emptyList(), Collections.singletonList(label));
+                    } catch (IOException failed) {
+                        if (addHeart) Files.deleteIfExists(new File(target, WECHAT_HEART).toPath());
+                        throw failed;
+                    }
                     stored = readItem(target, true);
-                    if (stored == null) throw new IOException("读取爱心原件记录失败。");
+                    if (stored == null) throw new IOException("读取收藏记录失败。");
                 } else {
                     if (target.exists()) retire(target);
                     if (wechatHeart) markHeart(stage);
+                    if (!label.isEmpty()) ChatSources.edit(stage, Collections.emptyList(), Collections.singletonList(label));
                     if (!stage.renameTo(target)) throw new IOException("收藏失败，请检查可用空间后重试。");
                     stored = new Item(id, name, image.outMimeType, new File(target, finalOriginal.getName()),
                             size, addedAt, image.outWidth, image.outHeight, gifFrames, false);
@@ -183,6 +212,21 @@ public final class StickerStore {
     private static void markHeart(File dir) throws IOException {
         File marker = new File(dir, WECHAT_HEART);
         if (!marker.createNewFile() && !marker.isFile()) throw new IOException("未能加入微信爱心分区。");
+    }
+
+    static Item updateChatSources(Context context, Item item, List<String> labels) throws IOException {
+        Item updated;
+        synchronized (LOCK) {
+            if (item == null || !ID.matcher(item.id).matches()) throw new IOException("这张收藏已不存在。");
+            File dir = new File(library(context), item.id);
+            Item current = readItem(dir, false);
+            if (current == null || item.addedAt != current.addedAt) throw new IOException("这张收藏已变更，请重新打开。");
+            ChatSources.edit(dir, item.chatSources, labels);
+            updated = readItem(dir, false);
+            if (updated == null) throw new IOException("读取收藏记录失败。");
+        }
+        notifyLibrary(context);
+        return updated;
     }
 
     static boolean removeHeart(Context context, Item item) {
@@ -255,13 +299,15 @@ public final class StickerStore {
 
     static Item find(Context context, Uri uri) {
         List<String> parts = uri.getPathSegments();
-        if (parts.size() != 3 || !"items".equals(parts.get(0)) || !ID.matcher(parts.get(1)).matches()) {
-            return null;
-        }
+        if (parts.size() != 3 || !"items".equals(parts.get(0))) return null;
+        Item item = findById(context, parts.get(1));
+        return item != null && item.name.equals(parts.get(2)) ? item : null;
+    }
+
+    static Item findById(Context context, String id) {
+        if (id == null || !ID.matcher(id).matches()) return null;
         synchronized (LOCK) {
-            File dir = new File(new File(context.getFilesDir(), "stickers"), parts.get(1));
-            Item item = readItem(dir, false);
-            return item != null && item.name.equals(parts.get(2)) ? item : null;
+            return readItem(new File(new File(context.getFilesDir(), "stickers"), id), false);
         }
     }
 

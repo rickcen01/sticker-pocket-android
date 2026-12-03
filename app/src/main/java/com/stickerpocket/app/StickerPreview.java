@@ -1,6 +1,7 @@
 package com.stickerpocket.app;
 
 import android.app.Dialog;
+import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
@@ -20,6 +21,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -27,6 +29,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -36,10 +39,11 @@ import static com.stickerpocket.app.PocketUi.*;
 final class StickerPreview {
     private static final ExecutorService DECODER = Executors.newSingleThreadExecutor();
     private final MainActivity activity;
-    private final StickerStore.Item item;
+    private StickerStore.Item item;
     private Dialog dialog;
     private FrameLayout picture;
     private TextView status;
+    private TextView sources;
     private ImageView image;
     private WebView web;
     private Future<?> decoding;
@@ -90,6 +94,10 @@ final class StickerPreview {
         status.setGravity(Gravity.CENTER);
         picture.addView(status, -1, -1);
 
+        sources = text(activity, sourceText(), 14, MUTED, false);
+        body.addView(sources, gap(activity, -1, -2, 12));
+        body.addView(button(activity, "编辑聊天来源", LILAC, PURPLE, v -> editSources()), gap(activity, -1, -2, 6));
+
         LinearLayout actions = new LinearLayout(activity);
         body.addView(actions, gap(activity, -1, -2, 14));
         Button share = button(activity, "分享原件", PURPLE, WHITE, v -> activity.share(item));
@@ -112,6 +120,50 @@ final class StickerPreview {
         } else {
             loadDrawable(Math.max(width, height));
         }
+    }
+
+    private String sourceText() {
+        return item.chatSources.isEmpty() ? "聊天来源 · 未标记" : "聊天来源 · " + TextUtils.join("、", item.chatSources);
+    }
+
+    private void editSources() {
+        EditText input = new EditText(activity);
+        input.setHint("每行一个联系人或群名");
+        input.setMinLines(2);
+        input.setMaxLines(6);
+        input.setText(TextUtils.join("\n", item.chatSources));
+        input.setSelection(input.length());
+        FrameLayout wrap = new FrameLayout(activity);
+        pad(wrap, 20, 4, 20, 0);
+        wrap.addView(input, -1, -2);
+        AlertDialog editor = new AlertDialog.Builder(activity).setTitle("编辑聊天来源")
+                .setMessage("填写你记得的联系人或群名。删除某一行即可移除该来源。")
+                .setView(wrap).setNegativeButton("取消", null).setPositiveButton("保存", null).show();
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            java.util.List<String> labels;
+            try { labels = ChatSources.lines(Arrays.asList(input.getText().toString().split("\n"))); }
+            catch (IOException invalid) { input.setError(invalid.getMessage()); return; }
+            v.setEnabled(false);
+            StickerStore.Item editing = item;
+            DECODER.execute(() -> {
+                try {
+                    StickerStore.Item changed = StickerStore.updateChatSources(activity, editing, labels);
+                    activity.runOnUiThread(() -> {
+                        if (closed || activity.isDestroyed()) return;
+                        item = changed;
+                        sources.setText(sourceText());
+                        editor.dismiss();
+                    });
+                } catch (IOException error) {
+                    activity.runOnUiThread(() -> {
+                        if (!closed && !activity.isDestroyed()) {
+                            v.setEnabled(true);
+                            input.setError("无法保存聊天来源，请重新打开收藏后再试。");
+                        }
+                    });
+                }
+            });
+        });
     }
 
     private final View.OnAttachStateChangeListener hostAttachment = new View.OnAttachStateChangeListener() {

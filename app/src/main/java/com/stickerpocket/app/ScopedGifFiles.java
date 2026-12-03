@@ -25,6 +25,7 @@ import java.nio.file.Paths;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -52,6 +53,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
     List<String> publicFolders(String source) { return Collections.emptyList(); }
 
     boolean includesOriginalImages(String source) { return false; }
+    boolean includesWechatAnimations(String source) { return false; }
 
     private void checkCaller() {
         if (clientUid >= 0 && Binder.getCallingUid() != clientUid) {
@@ -79,7 +81,8 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             // This system-managed alias selects this Android user's primary shared storage.
             // A UserService is not an Android app process and has no usable StorageManager context.
             Path storage = Paths.get("/sdcard").toRealPath();
-            Scan scan = new Scan(storage, folders, publicSource, includesOriginalImages(source), owner, animatedOnly, modifiedSinceMillis);
+            Scan scan = new Scan(storage, folders, publicSource, includesOriginalImages(source),
+                    includesWechatAnimations(source), owner, animatedOnly, modifiedSinceMillis);
             String token = UUID.randomUUID().toString();
             sessions.put(token, scan);
             return token;
@@ -100,13 +103,16 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             if (scan.pending != null) scan.probe(page);
             else scan.advance(page);
             if ((scan.examined >= MAX_VISITS && scan.pending == null)
-                    || scan.matches.size() >= MAX_MATCHES || scan.blocks >= SCAN_BLOCKS) {
+                    || scan.recent == null && scan.matches.size() >= MAX_MATCHES || scan.blocks >= SCAN_BLOCKS) {
                 scan.limited = true;
                 if (scan.pending != null) scan.unverified++;
                 scan.closeCursors();
             }
         }
         if (scan.trees.size() > 1) scan.trees.addLast(scan.trees.removeFirst());
+        if (scan.trees.isEmpty() && scan.recent != null) {
+            while (page.ids.size() < PAGE_MATCHES && scan.recent.size() > 0) scan.emit(page, scan.recent.take());
+        }
         return page.asBundle(scan);
     }
 
@@ -192,36 +198,44 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
     private static final class Scan {
         final Path displayRoot;
         final int owner;
-        final boolean animatedOnly, originals;
+        final boolean animatedOnly;
+        final OriginalImage.Search mode;
         final long modifiedSince;
         // Each readable root owns a DFS stack. Counters, limits and candidate IDs belong to the whole scan.
         final ArrayDeque<ArrayDeque<Directory>> trees = new ArrayDeque<>();
         final List<String> unavailable = new ArrayList<>();
         final Set<Path> listed = new HashSet<>();
         final Map<String, Candidate> matches = new HashMap<>();
+        final RecentImageFiles<Candidate> recent;
         long lastUsed = SystemClock.elapsedRealtime();
         int openedRoots, examined, skipped, unverified, blocks;
         Pending pending;
-        boolean limited;
+        boolean limited, depthLimited;
 
-        Scan(Path storage, List<String> folders, boolean publicSource, boolean originals,
+        Scan(Path storage, List<String> folders, boolean publicSource, boolean originals, boolean wechatAnimations,
              int owner, boolean animatedOnly, long modifiedSince) throws IOException {
             displayRoot = publicSource ? storage : storage.resolve(folders.get(0));
             this.owner = owner;
-            this.originals = originals;
+            mode = originals ? OriginalImage.Search.PUBLIC_ORIGINALS
+                    : wechatAnimations ? OriginalImage.Search.WECHAT_ANIMATIONS : OriginalImage.Search.GIF_ONLY;
+            recent = originals || wechatAnimations ? new RecentImageFiles<>(MAX_MATCHES,
+                    Comparator.comparingLong((Candidate c) -> c.modifiedSeconds).thenComparingLong(c -> c.modifiedNs)
+                            .reversed().thenComparing(c -> c.path)) : null;
             this.animatedOnly = animatedOnly;
             this.modifiedSince = modifiedSince;
             for (String folder : folders) {
-                Path root = storage.resolve(folder);
-                try {
-                    ArrayDeque<Directory> stack = new ArrayDeque<>();
-                    stack.push(new Directory(root, root));
-                    trees.addLast(stack);
-                    openedRoots++;
-                } catch (IOException | SecurityException e) {
-                    if (!publicSource) throw e;
+                Directory directory = publicSource ? PublicMediaFolder.openAlbum(folder, originals, spelling -> {
+                    Path root = storage.resolve(spelling);
+                    return new Directory(root, root);
+                }) : new Directory(storage.resolve(folder), storage.resolve(folder));
+                if (directory == null) {
                     unavailable.add(folder);
+                    continue;
                 }
+                ArrayDeque<Directory> stack = new ArrayDeque<>();
+                stack.push(directory);
+                trees.addLast(stack);
+                openedRoots++;
             }
         }
 
@@ -257,7 +271,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             try {
                 StructStat stat = Os.lstat(entry.toString());
                 if (OsConstants.S_ISDIR(stat.st_mode)) {
-                    if (stack.size() >= MAX_DEPTH) skipped++;
+                    if (stack.size() >= MAX_DEPTH) { skipped++; depthLimited = true; }
                     else stack.push(new Directory(entry, path));
                 } else if (OsConstants.S_ISREG(stat.st_mode)) {
                     if (modifiedSince > 0 && modifiedMillis(stat) < modifiedSince) return;
@@ -271,15 +285,16 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
                         stat = Os.fstat(fd.getFileDescriptor());
                         if (modifiedSince > 0 && modifiedMillis(stat) < modifiedSince) return;
                         String mime = contentType(fd, stat);
-                        boolean gif = OriginalImage.GIF.equals(mime);
-                        boolean webp = OriginalImage.WEBP.equals(mime);
-                        if (mime == null || !originals && !gif || animatedOnly && !gif && !webp) return;
+                        if (!mode.accepts(mime, animatedOnly)) return;
                         Candidate candidate = new Candidate(path, stat, mime);
-                        if (originals && (!decodable(fd, mime) || !candidate.sameFile(Os.fstat(fd.getFileDescriptor())))) {
+                        if (mode != OriginalImage.Search.GIF_ONLY && !decodable(fd, mime)) {
                             skipped++;
                             return;
                         }
-                        if (gif && (animatedOnly || originals) || webp) {
+                        if (mode != OriginalImage.Search.GIF_ONLY && !candidate.sameFile(Os.fstat(fd.getFileDescriptor()))) {
+                            skipped++; return;
+                        }
+                        if (mode.needsFrameStructure(mime, animatedOnly)) {
                             pending = new Pending(candidate, fd);
                             fd = null; // Kept across Binder pages, closed on completion or closeScan.
                         } else add(page, candidate);
@@ -302,8 +317,12 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
                     pending.reader.step();
                 }
                 if (!pending.reader.complete()) return;
-                if (!pending.candidate.sameFile(Os.fstat(pending.fd.getFileDescriptor()))) throw new IOException();
-                if (!animatedOnly || pending.reader.animated()) add(page, pending.candidate);
+                if (!pending.candidate.sameFile(Os.fstat(pending.fd.getFileDescriptor()))) {
+                    throw new IOException();
+                }
+                if (!mode.requiresMultipleFrames(pending.candidate.mime, animatedOnly) || pending.reader.animated()) {
+                    add(page, pending.candidate);
+                }
             } catch (IOException | ErrnoException | SecurityException e) {
                 unverified++;
             }
@@ -312,11 +331,15 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
         }
 
         private void add(Page page, Candidate file) {
+            if (recent != null) recent.offer(file);
+            else emit(page, file);
+        }
+
+        private void emit(Page page, Candidate file) {
             if (!listed.add(file.path)) return;
             String id = UUID.randomUUID().toString();
             matches.put(id, file);
-            page.add(id, file.path.getFileName().toString(), displayRoot.relativize(file.path).toString(),
-                    file.size, file.modified, file.mime);
+            page.add(id, file.path.getFileName().toString(), displayRoot.relativize(file.path).toString(), file);
         }
     }
 
@@ -329,8 +352,9 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             this.candidate = candidate;
             this.fd = fd;
             ParcelFileDescriptor.AutoCloseInputStream input = new ParcelFileDescriptor.AutoCloseInputStream(fd);
-            reader = OriginalImage.WEBP.equals(candidate.mime)
-                    ? new WebpFrameProbe(input, candidate.size) : new GifFrameProbe(input);
+            if (OriginalImage.WEBP.equals(candidate.mime)) reader = new WebpFrameProbe(input, candidate.size);
+            else if (OriginalImage.PNG.equals(candidate.mime)) reader = new PngFrameProbe(input, candidate.size);
+            else reader = new GifFrameProbe(input);
         }
 
         @Override public void close() throws IOException { reader.close(); }
@@ -348,7 +372,8 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             fd = openExact(entry, expected);
             fdPath = descriptorPath(fd);
             try {
-                if (!OsConstants.S_ISDIR(Os.fstat(fd.getFileDescriptor()).st_mode)) {
+                StructStat stat = Os.fstat(fd.getFileDescriptor());
+                if (!OsConstants.S_ISDIR(stat.st_mode)) {
                     throw new IOException();
                 }
                 stream = Files.newDirectoryStream(fdPath);
@@ -426,7 +451,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
     private static final class Candidate {
         final Path path;
         final String mime;
-        final long device, inode, size, modified, changed, modifiedNs, changedNs;
+        final long device, inode, size, modified, modifiedSeconds, changed, modifiedNs, changedNs;
 
         Candidate(Path path, StructStat stat, String mime) {
             this.path = path;
@@ -435,6 +460,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             inode = stat.st_ino;
             size = stat.st_size;
             modified = modifiedMillis(stat);
+            modifiedSeconds = stat.st_mtime;
             changed = stat.st_ctime;
             modifiedNs = Build.VERSION.SDK_INT >= 27 ? stat.st_mtim.tv_nsec : 0;
             changedNs = Build.VERSION.SDK_INT >= 27 ? stat.st_ctim.tv_nsec : 0;
@@ -455,14 +481,17 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
     private static final class Page {
         final ArrayList<String> ids = new ArrayList<>(), names = new ArrayList<>(), paths = new ArrayList<>();
         final ArrayList<String> mimeTypes = new ArrayList<>();
+        final ArrayList<String> pathKeys = new ArrayList<>();
         final long[] sizes = new long[PAGE_MATCHES];
         final long[] modified = new long[PAGE_MATCHES];
 
-        void add(String id, String name, String relative, long size, long modifiedMillis, String mime) {
-            sizes[ids.size()] = size;
-            modified[ids.size()] = modifiedMillis;
+        void add(String id, String name, String relative, Candidate file) {
+            sizes[ids.size()] = file.size;
+            modified[ids.size()] = file.modified;
             ids.add(id);
-            mimeTypes.add(mime);
+            mimeTypes.add(file.mime);
+            pathKeys.add(RecentImageFiles.revisionKey(relative, file.device, file.inode, file.size,
+                    file.modifiedSeconds, file.modifiedNs, file.changed, file.changedNs));
             names.add(label(name, 150));
             // Preserve the source prefix as well as the filename on long paths.
             String path = label(relative, Integer.MAX_VALUE);
@@ -470,28 +499,36 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
         }
 
         Bundle asBundle(Scan scan) {
-            boolean done = scan.trees.isEmpty();
+            int remaining = scan.recent == null ? 0 : scan.recent.size();
+            boolean done = scan.trees.isEmpty() && remaining == 0;
+            boolean trimmed = scan.recent != null && scan.recent.trimmed;
             String status;
             if (scan.openedRoots == 0) status = "所选来源的目录均不存在或不可读。";
             else if (scan.limited) status = "已到本次查找上限，目录尚未查完。";
             else if (!done) status = "本页已查完，可继续查找。";
-            else if (scan.matches.isEmpty() && scan.originals) status = "所选公开目录中没有符合条件的可读原图。";
+            else if (scan.matches.isEmpty() && scan.mode == OriginalImage.Search.WECHAT_ANIMATIONS) status = "所选目录中没有符合条件的 GIF 或多帧 WebP。";
+            else if (scan.matches.isEmpty() && scan.mode == OriginalImage.Search.PUBLIC_ORIGINALS) status = "所选公开目录中没有符合条件的可读原图。";
             else if (scan.matches.isEmpty()) status = scan.animatedOnly || scan.modifiedSince > 0
                     ? "该目录中未找到符合筛选条件的 GIF 原件。" : "该目录中未找到可读的 GIF 原件。";
             else status = "已查完所选目录。";
             if (!scan.unavailable.isEmpty()) status += " 未能读取 " + String.join("、", scan.unavailable) + "。";
             if (scan.skipped > 0) status += " 已跳过受限、超大或无法检查的条目 " + scan.skipped + " 个。";
             if (scan.unverified > 0) status += " 有 " + scan.unverified
-                    + (scan.originals ? " 个文件无法确认帧结构，已跳过。" : " 个 GIF 无法确认帧结构，已跳过。");
-            if (scan.originals && scan.animatedOnly) status += " 动图筛选支持多帧 GIF 和 WebP，APNG 可在全部原图中查看。";
+                    + (scan.mode == OriginalImage.Search.GIF_ONLY ? " 个 GIF 无法确认帧结构，已跳过。" : " 个文件无法确认帧结构，已跳过。");
+            if (scan.depthLimited) status += " 超过目录层数上限，部分子目录尚未查完。";
+            if (trimmed) status += " 仅显示已检查范围内修改时间最近的 " + MAX_MATCHES + " 项。";
+            if (scan.mode == OriginalImage.Search.PUBLIC_ORIGINALS && scan.animatedOnly) status += " 动图筛选支持多帧 GIF、WebP 和 APNG。";
             Bundle data = new Bundle();
             data.putStringArrayList("ids", ids);
             data.putStringArrayList("names", names);
             data.putStringArrayList("relativePaths", paths);
             data.putStringArrayList("mimeTypes", mimeTypes);
+            data.putStringArrayList("pathKeys", pathKeys);
             data.putLongArray("sizes", java.util.Arrays.copyOf(sizes, ids.size()));
             data.putLongArray("modified", java.util.Arrays.copyOf(modified, ids.size()));
             data.putBoolean("done", done);
+            data.putBoolean("snapshotComplete", done && scan.openedRoots > 0 && !scan.limited && !trimmed && !scan.depthLimited);
+            data.putInt("found", scan.matches.size() + remaining);
             data.putString("status", status);
             data.putInt("examined", scan.examined);
             data.putInt("skipped", scan.skipped);

@@ -30,6 +30,7 @@ import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -41,6 +42,8 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -85,8 +88,12 @@ public final class ShizukuImportActivity extends Activity {
     private TextView localState;
     private boolean leftMediaView;
     private boolean wechatMode, legacyMode;
+    private boolean resumed;
     private Button wechatScan, legacyAction;
     private TextView legacyState;
+    private TextView comparison;
+    private CheckBox changesOnly;
+    private Button recordPoint, tagBatch;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -95,11 +102,14 @@ public final class ShizukuImportActivity extends Activity {
         hasExternalManager = !wechatMode && getPackageManager().getLaunchIntentForPackage(MANAGER) != null;
         session = (Session) getLastNonConfigurationInstance();
         boolean newSession = session == null;
-        if (newSession) session = new Session(getApplicationContext(), wechatMode);
+        if (newSession) session = new Session(getApplicationContext(), wechatMode, legacyMode);
         if (newSession && (wechatMode || legacyMode) && saved != null) {
             session.animatedOnly = saved.getBoolean("moving");
             int range = saved.getInt("range");
             if (range >= 0 && range < TIMES.length) session.timeRange = range;
+            session.changesOnly = saved.getBoolean("changesOnly");
+            session.returnFromWechat = saved.getBoolean("returnFromWechat");
+            session.chatSource = saved.getString("chatSource", "");
         }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -108,7 +118,7 @@ public final class ShizukuImportActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         pad(bar, 16, 4, 10, 4);
-        String title = legacyMode ? "微信缓存 GIF（旧版）" : wechatMode ? "扫描微信公开图片" : "查找 GIF 原件";
+        String title = legacyMode ? "扫描微信缓存动图" : wechatMode ? "扫描微信公开图片" : "查找 GIF 原件";
         bar.addView(text(this, title, 23, INK, true),
                 new LinearLayout.LayoutParams(0, -2, 1));
         bar.addView(button(this, "返回", PAPER, PURPLE, v -> finish()));
@@ -140,7 +150,7 @@ public final class ShizukuImportActivity extends Activity {
         header.setOrientation(LinearLayout.VERTICAL);
         pad(header, 16, 4, 16, 6);
         if (legacyMode) {
-            header.addView(text(this, "通过已安装的独立 Shizuku 查找微信曾缓存的 GIF。缓存可能包括浏览过的表情。", 14, MUTED, false));
+            header.addView(text(this, "查找微信缓存中可读的 GIF 和动态 WebP。微信没有随这些原件提供聊天名称；可在收藏时标注。", 14, MUTED, false));
             legacyState = text(this, "", 15, INK, true);
             header.addView(legacyState, gap(this, -1, -2, 8));
             legacyAction = button(this, "重新扫描", PURPLE, WHITE, v -> {
@@ -162,7 +172,56 @@ public final class ShizukuImportActivity extends Activity {
             header.addView(wechatScan, gap(this, -1, -2, 8));
         } else addSourceControls(header);
         addFilters(header);
+        if (session.history != null) {
+            comparison = text(this, "", 14, INK, false);
+            header.addView(comparison, gap(this, -1, -2, 8));
+            changesOnly = new CheckBox(this);
+            changesOnly.setText("只看起点后新增或变动");
+            changesOnly.setOnClickListener(v -> session.showChanges(changesOnly.isChecked()));
+            header.addView(changesOnly);
+            recordPoint = button(this, "设置对比起点", LILAC, PURPLE, v -> chooseReference());
+            header.addView(recordPoint, gap(this, -1, -2, 4));
+            tagBatch = button(this, "标注所选表情的聊天来源", WHITE, PURPLE, v -> editBatchSource());
+            header.addView(tagBatch, gap(this, -1, -2, 4));
+        }
         return header;
+    }
+
+    private void chooseReference() {
+        new AlertDialog.Builder(this).setTitle("以当前可读结果为起点")
+                .setMessage("记录后，去一个聊天播放动图，再回来比较有哪些文件新增或变动。已缓存的原件再次播放时可能没有变化。")
+                .setPositiveButton("记录并打开微信", (d, w) -> session.recordReference(true))
+                .setNeutralButton("只记录起点", (d, w) -> session.recordReference(false))
+                .setNegativeButton("取消", null).show();
+    }
+
+    private void visitWechat() {
+        Intent open = getPackageManager().getLaunchIntentForPackage("com.tencent.mm");
+        if (open == null) { tell("已记录起点。请打开微信后返回并重新扫描。"); return; }
+        try {
+            session.returnFromWechat = true;
+            startActivity(open);
+        } catch (RuntimeException unavailable) {
+            session.returnFromWechat = false;
+            tell("已记录起点。请手动打开微信，再回来重新扫描。");
+        }
+    }
+
+    private void editBatchSource() {
+        EditText edit = new EditText(this);
+        edit.setSingleLine();
+        edit.setHint("联系人或群聊名称（选填）");
+        edit.setText(session.chatSource);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("给本批收藏标注来源")
+                .setMessage("填写你确认的聊天名称，点「收藏所选」时写入。")
+                .setView(edit).setPositiveButton("确定", null).setNegativeButton("取消", null).create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try { session.chatSource = ChatSources.clean(edit.getText().toString()); }
+            catch (IOException invalid) { edit.setError(invalid.getMessage()); return; }
+            render();
+            dialog.dismiss();
+        }));
+        dialog.show();
     }
 
     private void addSourceControls(LinearLayout header) {
@@ -324,6 +383,24 @@ public final class ShizukuImportActivity extends Activity {
         } else if (legacyMode && session.source < 0 && "选择要查找的来源。".equals(session.note)) {
             result.setText("");
         } else result.setText(wechatMode || label.isEmpty() ? session.note : label + "  ·  " + session.note);
+        if (comparison != null) {
+            boolean hasReference = session.reference != null && session.reference.time > 0;
+            String description = "首次不加筛选地扫完后，会在本机记下对比起点。";
+            if (hasReference) {
+                String when = DateUtils.formatDateTime(this, session.reference.time,
+                        DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_TIME);
+                description = "对比起点 " + when;
+                if (!session.busy && session.token != null) description += " · 当前结果中新增或变动 " + session.changedCount + " 项";
+            }
+            if (!session.busy && session.token != null && !session.canRecord)
+                description += "。要更新起点，请关闭筛选并完成一次未截断的扫描。";
+            comparison.setText(description);
+            changesOnly.setChecked(session.changesOnly);
+            enable(changesOnly, hasReference && session.token != null && !session.busy && !session.collecting && !session.recording);
+            enable(recordPoint, session.canRecord && !session.collecting && !session.recording && !session.busy);
+            enable(tagBatch, !session.collecting);
+            tagBatch.setText(session.chatSource.isEmpty() ? "标注所选表情的聊天来源" : "本批聊天来源 · " + session.chatSource);
+        }
         renderSelection();
     }
 
@@ -529,14 +606,23 @@ public final class ShizukuImportActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         hasExternalManager = !wechatMode && getPackageManager().getLaunchIntentForPackage(MANAGER) != null;
         session.refresh();
-        if (wechatMode && session.source < 0 && !session.collecting && EmbeddedPublicProvider.isReady()) {
+        if (session.returnFromWechat) {
+            session.returnFromWechat = false;
+            if (!session.collecting && (wechatMode ? EmbeddedPublicProvider.isReady() : session.ready)) {
+                session.requestedLegacy = false;
+                session.select(wechatMode ? wechatSource() : EXISTING_WECHAT_SOURCE);
+            }
+        } else if (wechatMode && session.source < 0 && !session.collecting && EmbeddedPublicProvider.isReady()) {
             session.select(wechatSource());
         }
         if (leftMediaView && session.source == MEDIA && !session.collecting) session.select(MEDIA);
         leftMediaView = false;
     }
+
+    @Override protected void onPause() { resumed = false; super.onPause(); }
 
     @Override protected void onStop() {
         super.onStop();
@@ -551,6 +637,9 @@ public final class ShizukuImportActivity extends Activity {
         out.putInt("row", list.getFirstVisiblePosition());
         out.putBoolean("moving", session.animatedOnly);
         out.putBoolean("requestedLegacy", session.requestedLegacy);
+        out.putBoolean("returnFromWechat", session.returnFromWechat);
+        out.putBoolean("changesOnly", session.changesOnly);
+        out.putString("chatSource", session.chatSource);
         out.putInt("range", session.timeRange);
         View first = list.getChildAt(0);
         if (first != null) out.putInt("offset", first.getTop());
@@ -566,6 +655,8 @@ public final class ShizukuImportActivity extends Activity {
     private static final class Candidate {
         final String id, name, path, originalMime;
         final long size, modified;
+        String revision, annotated = "";
+        boolean changed;
         boolean saved;
         String failure;
         Candidate(String id, String name, String path, long size, long modified, String originalMime) {
@@ -581,6 +672,13 @@ public final class ShizukuImportActivity extends Activity {
     private static final class Session {
         final Context context;
         final boolean wechatMode;
+        final boolean cacheMode;
+        final WechatScanHistory history;
+        WechatScanHistory.Reference reference;
+        final List<Candidate> scanResults = new ArrayList<>();
+        boolean changesOnly, recording, canRecord, returnFromWechat;
+        int changedCount;
+        String chatSource = "";
         final Handler main = new Handler(Looper.getMainLooper());
         final ExecutorService io = Executors.newSingleThreadExecutor();
         final ExecutorService cancellations = Executors.newSingleThreadExecutor();
@@ -612,9 +710,11 @@ public final class ShizukuImportActivity extends Activity {
         int source = -1, page, timeRange;
         volatile int generation;
 
-        Session(Context context, boolean wechatMode) {
+        Session(Context context, boolean wechatMode, boolean cacheMode) {
             this.context = context;
             this.wechatMode = wechatMode;
+            this.cacheMode = cacheMode;
+            history = wechatMode || cacheMode ? new WechatScanHistory(context, wechatMode) : null;
             String savedTree = wechatMode ? null
                     : context.getSharedPreferences(FOLDER_PREF, MODE_PRIVATE).getString("uri", null);
             if (savedTree != null) {
@@ -622,7 +722,7 @@ public final class ShizukuImportActivity extends Activity {
                 if (DocumentsContract.isTreeUri(restored) && LocalStickerFiles.hasTreeRead(context, restored)) tree = restored;
             }
             args = wechatMode ? null : new Shizuku.UserServiceArgs(new ComponentName(context, StickerFilesService.class))
-                    .daemon(false).tag("gif-" + java.util.UUID.randomUUID()).processNameSuffix("gif_reader").version(3);
+                    .daemon(false).tag("gif-" + java.util.UUID.randomUUID()).processNameSuffix("gif_reader").version(4);
             if (!wechatMode) {
                 Shizuku.addBinderDeadListener(died);
                 Shizuku.addRequestPermissionResultListener(permission);
@@ -749,6 +849,65 @@ public final class ShizukuImportActivity extends Activity {
             else paint();
         }
 
+        void showChanges(boolean checked) {
+            if (collecting || busy || recording) return;
+            changesOnly = checked;
+            selected.clear();
+            if (checked && timeRange != 0 && source >= 0) {
+                timeRange = 0;
+                select(source);
+                return;
+            }
+            applyComparison();
+            paint();
+        }
+
+        private void applyComparison() {
+            changedCount = 0;
+            candidates.clear();
+            for (Candidate c : scanResults) {
+                c.changed = reference != null && reference.time > 0 && c.revision != null && !reference.revisions.contains(c.revision);
+                if (c.changed) changedCount++;
+                if (!changesOnly || c.changed) candidates.add(c);
+            }
+            candidates.sort(Comparator.comparing((Candidate c) -> !c.changed)
+                    .thenComparing(Comparator.comparingLong((Candidate c) -> c.modified).reversed())
+                    .thenComparing(c -> c.path));
+            page = 0;
+        }
+
+        private static Set<String> revisions(List<Candidate> results) {
+            Set<String> keys = new HashSet<>();
+            for (Candidate c : results) if (c.revision != null) keys.add(c.revision);
+            return keys;
+        }
+
+        void recordReference(boolean openWechat) {
+            if (history == null || !canRecord || busy || collecting || recording) return;
+            recording = true;
+            Set<String> keys = revisions(scanResults);
+            int version = generation;
+            paint();
+            io.execute(() -> {
+                try {
+                    WechatScanHistory.Reference saved = history.record(keys, false);
+                    main.post(() -> {
+                        recording = false;
+                        if (version != generation || disposed) return;
+                        reference = saved;
+                        changesOnly = openWechat;
+                        selected.clear();
+                        applyComparison();
+                        paint();
+                        if (openWechat && owner != null && owner.resumed && !owner.isFinishing()) owner.visitWechat();
+                        else if (owner != null) owner.tell("已记录当前可读结果。");
+                    });
+                } catch (RuntimeException failed) {
+                    main.post(() -> { recording = false; if (version == generation && owner != null) owner.tell("无法保存对比起点。"); paint(); });
+                }
+            });
+        }
+
         int pageCount() { return (candidates.size() + PAGE_SIZE - 1) / PAGE_SIZE; }
         int pageStart() { return page * PAGE_SIZE; }
         int pageEnd() { return Math.min(pageStart() + PAGE_SIZE, candidates.size()); }
@@ -793,11 +952,12 @@ public final class ShizukuImportActivity extends Activity {
             if (disposed || files == null || busy || source < 0) return;
             int version = generation;
             IStickerFiles remote = files;
-            String scope = source >= FIRST_PUBLIC ? PUBLIC[source - FIRST_PUBLIC].id : SOURCES[source];
+            String scope = cacheMode ? "wechat-animations" : source >= FIRST_PUBLIC ? PUBLIC[source - FIRST_PUBLIC].id : SOURCES[source];
+            boolean wechatResults = history != null;
             boolean moving = animatedOnly;
             long cutoff = timeRange == 0 ? 0 : System.currentTimeMillis() - WINDOWS_MS[timeRange];
             busy = true;
-            note = wechatMode ? "正在扫描微信公开保存的图片…" : "正在查找原生 GIF…";
+            note = wechatMode ? "正在扫描微信公开保存的图片…" : cacheMode ? "正在查找微信缓存中的 GIF 和动态 WebP…" : "正在查找原生 GIF…";
             paint();
             io.execute(() -> {
                 if (version != generation) return;
@@ -821,43 +981,82 @@ public final class ShizukuImportActivity extends Activity {
                         if (page == null) throw new IOException("读取服务没有返回结果。");
                         List<String> ids = page.getStringArrayList("ids"), names = page.getStringArrayList("names");
                         List<String> paths = page.getStringArrayList("relativePaths");
-                        List<String> mimes = wechatMode ? page.getStringArrayList("mimeTypes") : null;
+                        List<String> mimes = wechatResults ? page.getStringArrayList("mimeTypes") : null;
+                        List<String> keys = wechatResults ? page.getStringArrayList("pathKeys") : null;
                         long[] sizes = page.getLongArray("sizes"), modified = page.getLongArray("modified");
                         if (ids == null || names == null || paths == null || sizes == null || modified == null
                                 || ids.size() != names.size() || ids.size() != paths.size()
                                 || ids.size() != sizes.length || ids.size() != modified.length
-                                || wechatMode && (mimes == null || mimes.size() != ids.size())) {
+                                || wechatResults && (mimes == null || mimes.size() != ids.size()
+                                || keys == null || keys.size() != ids.size())) {
                             throw new IOException("读取服务返回的数据不完整，请返回后重新查找。");
                         }
                         for (int i = 0; i < ids.size(); i++) {
-                            String mime = wechatMode ? mimes.get(i) : null;
-                            if (wechatMode && !("image/jpeg".equals(mime) || "image/png".equals(mime)
+                            String mime = wechatResults ? mimes.get(i) : null;
+                            if (wechatResults && !("image/jpeg".equals(mime) || "image/png".equals(mime)
                                     || "image/webp".equals(mime) || "image/gif".equals(mime))) {
                                 throw new IOException("读取服务返回了无法识别的原图格式。");
                             }
-                            found.add(new Candidate(ids.get(i), names.get(i), paths.get(i), sizes[i], modified[i], mime));
+                            Candidate candidate = new Candidate(ids.get(i), names.get(i), paths.get(i), sizes[i], modified[i], mime);
+                            if (wechatResults) {
+                                String fingerprint = keys.get(i);
+                                if (fingerprint == null || !fingerprint.matches("[0-9a-f]{64}"))
+                                    throw new IOException("读取服务返回了无效的文件标识，请重新连接。");
+                                candidate.revision = fingerprint;
+                            }
+                            found.add(candidate);
                         }
                         boolean done = page.getBoolean("done");
                         String status = page.getString("status", "");
                         int examined = page.getInt("examined");
                         if (done) {
                             found.sort(Comparator.comparingLong((Candidate c) -> c.modified).reversed().thenComparing(c -> c.path));
+                            boolean complete = wechatResults && !moving && cutoff == 0 && page.getBoolean("snapshotComplete", false);
+                            WechatScanHistory.Reference base = wechatResults ? history.read() : null;
+                            boolean referenceWriteFailed = false;
+                            if (wechatResults && complete && base.time == 0 && version == generation) {
+                                try { base = history.record(revisions(found), true); }
+                                catch (IllegalStateException full) { referenceWriteFailed = true; }
+                            }
+                            final boolean saveFailed = referenceWriteFailed;
+                            final WechatScanHistory.Reference used = base;
+                            if (wechatResults) {
+                                Map<String, ?> links = history.links();
+                                for (Candidate c : found) {
+                                    Object id = links.get(c.revision);
+                                    if (id instanceof String) {
+                                        StickerStore.Item saved = StickerStore.findById(context, (String) id);
+                                        if (saved != null) c.annotated = TextUtils.join("、", saved.chatSources);
+                                    }
+                                }
+                            }
                             String formats = wechatMode && !found.isEmpty() ? countFormats(found) : "";
                             main.post(() -> {
                                 if (version != generation) return;
-                                candidates.addAll(found);
+                                if (wechatResults) {
+                                    reference = used;
+                                    canRecord = complete;
+                                    scanResults.addAll(found);
+                                    if (reference.time == 0) changesOnly = false;
+                                    applyComparison();
+                                } else candidates.addAll(found);
                                 busy = false;
                                 if (wechatMode) {
-                                    String count = candidates.isEmpty() ? "没有找到符合条件的微信公开图片。"
-                                            : "找到 " + candidates.size() + " 张候选图片。";
+                                    String count = found.isEmpty() ? "没有找到符合条件的微信公开图片。"
+                                            : "找到 " + found.size() + " 张候选图片。";
                                     note = count + formats + "已检查 " + examined + " 项。 " + status;
-                                    if (candidates.isEmpty()) note += moving || cutoff > 0
+                                    if (found.isEmpty()) note += moving || cutoff > 0
                                             ? " 可关闭筛选或选择时间不限后再查。"
                                             : " 微信可能仅在私有缓存中保留了表情。可在微信将原图保存到手机后重新扫描，或直接分享给表情口袋。";
+                                } else if (cacheMode) {
+                                    int webp = 0;
+                                    for (Candidate c : found) if ("image/webp".equals(c.originalMime)) webp++;
+                                    note = "GIF " + (found.size() - webp) + " · 动态 WebP " + webp + "。已检查 " + examined + " 项。 " + status;
                                 } else {
                                     String count = candidates.isEmpty() ? "当前条件下没有找到 GIF，" : "已找到 " + candidates.size() + " 个，";
                                     note = count + "已检查 " + examined + " 个文件。 " + status;
                                 }
+                                if (saveFailed) note += " 本机未能保存对比起点，可稍后点「设置对比起点」重试。";
                                 paint();
                             });
                             return;
@@ -868,7 +1067,7 @@ public final class ShizukuImportActivity extends Activity {
                             int count = found.size();
                             main.post(() -> {
                                 if (version != generation) return;
-                                note = "正在查找，已找到 " + count + (wechatMode ? " 张候选图片" : " 个 GIF")
+                                note = "正在查找，已找到 " + count + (wechatResults ? " 张候选图片" : " 个 GIF")
                                         + "，已检查 " + examined + " 项…";
                                 paint();
                             });
@@ -901,6 +1100,7 @@ public final class ShizukuImportActivity extends Activity {
             if (!canUseSource() || busy || token == null || files == null || selected.isEmpty()) return;
             List<Candidate> batch = new ArrayList<>(selected);
             String key = token;
+            String label = chatSource;
             int version = generation;
             IStickerFiles remote = files;
             collecting = true;
@@ -910,6 +1110,8 @@ public final class ShizukuImportActivity extends Activity {
                 int added = 0, duplicates = 0, processed = 0;
                 long lastUpdate = SystemClock.elapsedRealtime();
                 Map<Candidate, String> errors = new HashMap<>();
+                Map<String, String> links = new HashMap<>();
+                Map<Candidate, String> annotations = new HashMap<>();
                 for (Candidate item : batch) {
                     try {
                         if (!remote.asBinder().isBinderAlive()) throw new IOException("读取服务已断开。");
@@ -918,8 +1120,10 @@ public final class ShizukuImportActivity extends Activity {
                         StickerStore.Item stored;
                         try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
                             stored = item.originalMime == null || "image/gif".equals(item.originalMime)
-                                    ? StickerStore.addGif(context, input, item.name) : StickerStore.add(context, input, item.name);
+                                    ? StickerStore.addGif(context, input, item.name, label) : StickerStore.add(context, input, item.name, label);
                         }
+                        if (item.revision != null) links.put(item.revision, stored.id);
+                        annotations.put(item, TextUtils.join("、", stored.chatSources));
                         if (stored.duplicate) duplicates++;
                         else added++;
                     } catch (Exception e) {
@@ -938,6 +1142,7 @@ public final class ShizukuImportActivity extends Activity {
                     }
                 }
                 String summary = "收藏完成：新增 " + added + " · 重复 " + duplicates + " · 失败 " + errors.size();
+                if (history != null && !links.isEmpty()) history.link(links);
                 main.post(() -> {
                     collecting = false;
                     if (disposed) return;
@@ -945,8 +1150,9 @@ public final class ShizukuImportActivity extends Activity {
                         for (Candidate item : batch) {
                             item.failure = errors.get(item);
                             item.saved = item.failure == null;
-                            if (item.saved) selected.remove(item);
+                            if (item.saved) { selected.remove(item); item.annotated = annotations.get(item); }
                         }
+                        if (errors.isEmpty()) chatSource = "";
                     }
                     batchNote = summary;
                     paint();
@@ -977,6 +1183,9 @@ public final class ShizukuImportActivity extends Activity {
             }
             token = null;
             candidates.clear();
+            scanResults.clear();
+            canRecord = false;
+            changedCount = 0;
             selected.clear();
             page = 0;
             batchNote = "";
@@ -1063,21 +1272,22 @@ public final class ShizukuImportActivity extends Activity {
                 title = text(c, "", 15, INK, true);
                 details = text(c, "", 12, MUTED, false);
                 title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END);
-                details.setMaxLines(3); details.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                details.setMaxLines(4); details.setEllipsize(TextUtils.TruncateAt.END);
                 info.addView(title);
                 info.addView(details, gap(c, -1, -2, 3));
                 addView(info, new LayoutParams(0, -2, 1));
             }
             void bind(Candidate candidate) {
-                title.setText(candidate.name);
+                title.setText((candidate.changed ? "新增或变动 · " : "") + candidate.name);
                 String updated = candidate.modified > 0
-                        ? DateUtils.formatDateTime(getContext(), candidate.modified,
+                        ? "文件更新 " + DateUtils.formatDateTime(getContext(), candidate.modified,
                                 DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_TIME | DateUtils.FORMAT_ABBREV_MONTH) + "  ·  "
                         : "";
                 String status = candidate.saved ? "已收藏 · " : candidate.failure == null ? "" : "失败 · " + candidate.failure + "\n";
                 String size = candidate.size < 0 ? "大小未知" : Formatter.formatShortFileSize(getContext(), candidate.size);
                 String format = candidate.originalMime == null ? "" : StickerStore.formatName(candidate.originalMime) + " · ";
-                details.setText(status + format + updated + size + "\n" + candidate.path);
+                String source = session.history == null ? "" : candidate.annotated.isEmpty() ? "聊天来源未提供\n" : "手动标注 · " + candidate.annotated + "\n";
+                details.setText(status + format + updated + size + "\n" + source + candidate.path);
                 choose.setChecked(session.selected.contains(candidate));
                 choose.setEnabled(session.canUseSource() && !session.collecting && !candidate.saved);
                 setClickable(choose.isEnabled());

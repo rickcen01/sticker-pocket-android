@@ -6,7 +6,8 @@ public final class StickerFilesService extends ScopedGifFiles {
 
     @Override String sourceFolder(String source) {
         switch (source == null ? "" : source) {
-            case "wechat": return "Android/data/com.tencent.mm";
+            case "wechat":
+            case "wechat-animations": return "Android/data/com.tencent.mm";
             case "qq": return "Android/data/com.tencent.mobileqq";
             case "douyin": return "Android/data/com.ss.android.ugc.aweme";
             case "downloads": return "Download";
@@ -14,4 +15,6 @@ public final class StickerFilesService extends ScopedGifFiles {
             default: throw new IllegalArgumentException("请选择列表中的来源目录。");
         }
     }
+
+    @Override boolean includesWechatAnimations(String source) { return "wechat-animations".equals(source); }
 }

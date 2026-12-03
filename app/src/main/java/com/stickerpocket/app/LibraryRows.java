@@ -92,6 +92,12 @@ final class LibraryRows extends BaseAdapter {
         icon.setImageResource(R.drawable.empty_pocket);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         box.addView(icon, dp(activity, 48), dp(activity, 48));
+        if (activity.filteringBySource()) {
+            box.addView(text(activity, "当前筛选下没有收藏", 18, INK, true), gap(activity, -2, -2, 9));
+            box.addView(button(activity, "更换聊天来源", LILAC, PURPLE, v -> activity.chooseSource()),
+                    gap(activity, -2, -2, 10));
+            return outer;
+        }
         String title = activity.heartLibrary() ? "还没有导入爱心原件"
                 : filtered ? (other ? "还没有其他图片" : "还没有 GIF 原件") : "口袋里还没有表情";
         box.addView(text(activity, title, 18, INK, true), gap(activity, -2, -2, 9));
@@ -107,7 +113,7 @@ final class LibraryRows extends BaseAdapter {
 
     private final class Tile extends LinearLayout {
         final ImageView image;
-        final TextView badge, name;
+        final TextView badge, name, sources;
         String boundId;
         Future<?> loading;
 
@@ -139,6 +145,10 @@ final class LibraryRows extends BaseAdapter {
             name.setSingleLine();
             name.setEllipsize(TextUtils.TruncateAt.END);
             addView(name, gap(activity, -1, -2, 7));
+            sources = text(activity, "", 12, MUTED, false);
+            sources.setSingleLine();
+            sources.setEllipsize(TextUtils.TruncateAt.END);
+            addView(sources, gap(activity, -1, -2, 2));
         }
 
         void bind(StickerStore.Item item) {
@@ -146,7 +156,10 @@ final class LibraryRows extends BaseAdapter {
             name.setText(item.name);
             String format = StickerStore.formatName(item.mimeType);
             badge.setText(format);
-            setContentDescription(item.name + "，" + format + "，打开预览");
+            String labels = TextUtils.join("、", item.chatSources);
+            sources.setVisibility(labels.isEmpty() ? GONE : VISIBLE);
+            sources.setText(labels.isEmpty() ? "" : "来源 · " + labels);
+            setContentDescription(item.name + "，" + format + (labels.isEmpty() ? "" : "，聊天来源：" + labels) + "，打开预览");
             setOnClickListener(v -> activity.preview(item));
             if (item.id.equals(boundId)) return;
             if (loading != null) loading.cancel(false);

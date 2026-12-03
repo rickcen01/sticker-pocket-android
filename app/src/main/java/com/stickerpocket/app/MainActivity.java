@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
         @Override public void onChange(boolean selfChange) { refresh(); }
     };
     private final List<StickerStore.Item> all = new ArrayList<>();
-    private String filter = "", exportId;
+    private String filter = "", exportId, sourceFilter;
     private int refreshVersion;
     private LibraryRows rows;
     private LinearLayout chips;
@@ -61,6 +61,7 @@ public class MainActivity extends Activity {
         if (saved != null) {
             filter = saved.getString("filter", "");
             exportId = saved.getString("exportId");
+            sourceFilter = saved.getString("sourceFilter");
         }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -128,6 +129,7 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(state);
         state.putString("filter", filter);
         state.putString("exportId", exportId);
+        state.putString("sourceFilter", sourceFilter);
     }
 
     boolean heartLibrary() { return false; }
@@ -177,7 +179,7 @@ public class MainActivity extends Activity {
             shizukuState.setGravity(Gravity.CENTER);
             head.addView(shizukuState, gap(this, -1, -2, 5));
         }
-        head.addView(button(this, "微信缓存 GIF（旧版）", LILAC, PURPLE,
+        head.addView(button(this, "扫描微信缓存动图", LILAC, PURPLE,
                 v -> startActivity(new Intent(this, ShizukuImportActivity.class)
                         .setAction(ShizukuImportActivity.LEGACY_WECHAT))), gap(this, -1, -2, 8));
         head.addView(hero, gap(this, -1, -2, 8));
@@ -240,12 +242,44 @@ public class MainActivity extends Activity {
         addFilter("全部", "");
         addFilter("GIF", "image/gif");
         addFilter("其他图片", "other");
+        Button source = button(this, sourceFilter == null ? "聊天来源" : sourceFilter.isEmpty() ? "未标记来源" : sourceFilter,
+                sourceFilter == null ? Color.TRANSPARENT : INK, sourceFilter == null ? MUTED : WHITE, v -> chooseSource());
+        source.setSelected(sourceFilter != null);
+        source.setMaxWidth(dp(this, 160));
+        source.setSingleLine();
+        source.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        source.setContentDescription("按聊天来源筛选，" + (sourceFilter == null ? "全部来源" : source.getText()));
+        chips.addView(source);
         ArrayList<StickerStore.Item> shown = new ArrayList<>();
         for (StickerStore.Item item : all) {
             boolean gif = "image/gif".equals(item.mimeType);
+            if (sourceFilter != null && !(sourceFilter.isEmpty() ? item.chatSources.isEmpty()
+                    : item.chatSources.contains(sourceFilter))) continue;
             if (filter.isEmpty() || (filter.equals("image/gif") ? gif : !gif)) shown.add(item);
         }
+        if (sourceFilter != null) count.setText(shown.size() + " / " + all.size() + " 张");
         rows.show(shown, !all.isEmpty() && !filter.isEmpty(), filter.equals("other"));
+    }
+
+    boolean filteringBySource() { return sourceFilter != null; }
+
+    void chooseSource() {
+        LinkedHashSet<String> known = new LinkedHashSet<>();
+        for (StickerStore.Item item : all) known.addAll(item.chatSources);
+        List<String> options = new ArrayList<>(known);
+        options.sort(java.text.Collator.getInstance(java.util.Locale.CHINA));
+        List<String> choices = new ArrayList<>();
+        choices.add("全部来源");
+        choices.add("未标记来源");
+        for (String option : options) choices.add("来源 · " + option);
+        int active = sourceFilter == null ? 0 : sourceFilter.isEmpty() ? 1
+                : options.contains(sourceFilter) ? options.indexOf(sourceFilter) + 2 : -1;
+        new AlertDialog.Builder(this).setTitle("按聊天来源筛选")
+                .setSingleChoiceItems(choices.toArray(new String[0]), active, (d, index) -> {
+                    sourceFilter = index == 0 ? null : index == 1 ? "" : options.get(index - 2);
+                    displayItems();
+                    d.dismiss();
+                }).setNegativeButton("返回", null).show();
     }
 
     private void addFilter(String label, String value) {
