@@ -3,6 +3,7 @@ package com.stickerpocket.app;
 import android.app.Activity;
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
@@ -14,6 +15,8 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.Log;
 
+import com.stickerpocket.pairing.LocalActivation.StartFailure;
+
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -24,6 +27,7 @@ public final class EmbeddedPublicProvider extends ContentProvider {
     static final String AUTHORITY = "com.stickerpocket.app.embedded-public";
     static final String HANDOFF = "attachPublicImages", SERVICE = "service", LEASE = "host";
     static final String PERMISSION = "android.permission.INTERACT_ACROSS_USERS_FULL";
+    static final String STATUS_PREFS = "public-reader-status", LAST_FAILURE = "lastStartFailure";
     private static final int SHELL_UID = 2000;
     private static final long WINDOW_MS = 5 * 60_000L;
     private static final String TAG = "PocketPublicServer";
@@ -91,6 +95,14 @@ public final class EmbeddedPublicProvider extends ContentProvider {
             Log.i(TAG, "Activation cancelled");
             changed();
         }
+    }
+
+    static synchronized void failActivation(Context context, String token, StartFailure failure) {
+        if (!matches(token) || isReady()) return;
+        clearPending();
+        context.getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE).edit()
+                .putString(LAST_FAILURE, failure.name()).apply();
+        changed();
     }
 
     public static synchronized void stop() {
@@ -162,6 +174,8 @@ public final class EmbeddedPublicProvider extends ContentProvider {
             clearPending();
             service = IStickerFiles.Stub.asInterface(binder);
             death = recipient;
+            getContext().getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE).edit()
+                    .putLong("lastHandshake", System.currentTimeMillis()).remove(LAST_FAILURE).apply();
             changed();
             Bundle reply = new Bundle();
             reply.putBinder(LEASE, hostLease);

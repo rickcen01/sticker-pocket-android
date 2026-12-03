@@ -1,9 +1,9 @@
 {
-  "version": "1.6.0",
-  "notes": "Android 11+ 可在表情口袋内配对本机无线调试并启动内置 Shizuku 用户服务，批量收藏下载、图片和聊天应用公开媒体目录中的原始 GIF。仅需安装表情口袋。",
+  "version": "1.6.1",
+  "notes": "微信、QQ、抖音同时查找公开媒体和相册导出目录。单个目录缺失时继续查找。内置服务连接后可直接选择来源，启动失败时会保留具体阶段。",
   "android": {
-    "versionCode": 10,
-    "sha256": "10b48f688fa14655a2641dd07059fab94635574de9634696b513e42c3ab87522",
-    "url": "1.6.0/StickerPocket.apk"
+    "versionCode": 11,
+    "sha256": "f162b8454b673ddb1f06f21316cb71973337ffed079b4d9364998eb27a900431",
+    "url": "1.6.1/StickerPocket.apk"
   }
 }

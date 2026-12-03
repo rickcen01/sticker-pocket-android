@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -20,6 +21,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.stickerpocket.pairing.LocalActivation;
+import com.stickerpocket.pairing.LocalActivation.StartFailure;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,7 +52,7 @@ public final class EmbeddedSetupActivity extends Activity {
         PocketUi.pad(page, 24, 24, 24, 28);
         scroll.addView(page, -1, -2);
         text("本机公开媒体服务", 26, true);
-        text("用于查找 Download、Pictures 和 Android/media 中可读的公开表情。服务启动后，仍需你选择来源和要收藏的文件。", 15, false);
+        text("连接后可以选择微信、QQ、抖音的公开导出目录，或查看下载和图片目录中的 GIF。", 15, false);
         state = text("", 17, true);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -64,7 +66,12 @@ public final class EmbeddedSetupActivity extends Activity {
             text("启动公开媒体服务", 20, true);
             text("关闭配对弹窗，在「无线调试」主页找到「IP 地址和端口」。只填写此处冒号后的连接端口。", 15, false);
             connectionPort = field("连接端口", false);
-            startButton = button("授权并启动公开媒体服务", true, v -> startReader());
+            startButton = button("授权并启动公开媒体服务", true, v -> {
+                if (EmbeddedPublicProvider.isReady()) {
+                    setResult(RESULT_OK);
+                    finish();
+                } else startReader();
+            });
             if (saved != null) {
                 pairPort.setText(saved.getString("pairPort", ""));
                 connectionPort.setText(saved.getString("connectionPort", ""));
@@ -161,17 +168,30 @@ public final class EmbeddedSetupActivity extends Activity {
         if (ready) state.setText("公开媒体服务已连接");
         else if (pending) state.setText("等待公开媒体服务握手");
         else if (Build.VERSION.SDK_INT < 30) state.setText("本机无线调试配对需要 Android 11 或更高版本。当前系统可在「查找 GIF」选择图库或文件夹。");
-        else state.setText("公开媒体服务未连接");
+        else {
+            SharedPreferences history = getSharedPreferences(EmbeddedPublicProvider.STATUS_PREFS, MODE_PRIVATE);
+            long last = history.getLong("lastHandshake", 0);
+            String lastTime = last == 0 ? "" : android.text.format.DateUtils.formatDateTime(this, last,
+                    android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME);
+            String status = "公开媒体服务未连接";
+            if (!lastTime.isEmpty()) status += "\n上次成功连接于 " + lastTime;
+            String code = history.getString(EmbeddedPublicProvider.LAST_FAILURE, "");
+            for (StartFailure failure : StartFailure.values()) {
+                if (failure.name().equals(code)) status += "\n上次启动失败：" + failure.message;
+            }
+            state.setText(status);
+        }
         if (pairButton != null) {
             pairButton.setEnabled(idle && !ready && !pending);
-            startButton.setEnabled(idle && !ready && !pending);
+            startButton.setText(ready ? "已连接 · 选择查找目录" : "授权并启动公开媒体服务");
+            startButton.setEnabled(idle && !pending);
             pairPort.setEnabled(idle && !ready && !pending);
             code.setEnabled(idle && !ready && !pending);
             connectionPort.setEnabled(idle && !ready && !pending);
             forgetButton.setEnabled(setup.operation != Operation.FORGET);
         }
         stopButton.setVisibility(ready || pending || setup.operation == Operation.START ? View.VISIBLE : View.GONE);
-        String detail = ready && setup.message.isEmpty() ? "可返回「查找 GIF」选择公开来源。" : setup.message;
+        String detail = ready ? "" : setup.message;
         feedback.setText(detail);
         feedback.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -214,10 +234,7 @@ public final class EmbeddedSetupActivity extends Activity {
         final Runnable timeout = () -> {
             if (operation != Operation.START) return;
             if (EmbeddedPublicProvider.isReady()) connected();
-            else {
-                cancel();
-                message = "未收到公开媒体服务的握手。请确认无线调试仍开启，并核对主页的连接端口后重试。";
-            }
+            else failed(StartFailure.HANDOFF_TIMEOUT);
             paint();
         };
 
@@ -256,21 +273,27 @@ public final class EmbeddedSetupActivity extends Activity {
             paint();
             main.postDelayed(timeout, 45_000);
             task = IO.submit(() -> {
-                boolean ok;
-                try { LocalActivation.start(context, port, token); ok = true; }
-                catch (Exception failure) { ok = false; }
-                boolean dispatched = ok;
+                StartFailure failure = tryStart(port, token);
                 main.post(() -> {
                     if (request != version) return;
                     if (EmbeddedPublicProvider.isReady()) connected();
-                    else if (dispatched) message = "启动请求已送出，正在等待服务握手。";
-                    else {
-                        cancel();
-                        message = "启动未完成。首次使用请先配对，再核对无线调试主页的连接端口。";
-                    }
+                    else if (failure != null) failed(failure);
+                    else message = "启动请求已送出，正在等待服务握手。";
                     paint();
                 });
             });
+        }
+
+        private StartFailure tryStart(int port, String token) {
+            try { LocalActivation.start(context, port, token); return null; }
+            catch (LocalActivation.StartException failure) { return failure.stage; }
+            catch (Exception | LinkageError failure) { return StartFailure.PREPARE; }
+        }
+
+        private void failed(StartFailure failure) {
+            EmbeddedPublicProvider.failActivation(context, nonce, failure);
+            cancel();
+            message = "";
         }
 
         void connected() {

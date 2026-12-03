@@ -10,11 +10,13 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 /** Explicit, blocking operations for this installation's local public-media reader. */
@@ -29,6 +31,24 @@ public final class LocalActivation {
 
     static { TIMER.setRemoveOnCancelPolicy(true); }
     private LocalActivation() {}
+
+    public enum StartFailure {
+        PREPARE("未能准备本次启动。请回到表情口袋设置页重新点按启动。"),
+        NO_IDENTITY("找不到本机配对身份。请先使用系统的六位配对码完成配对。"),
+        READ_IDENTITY("无法读取已保存的本机配对身份。请解锁手机后重试，仍失败时可清除本机配对并重新配对。"),
+        CONNECT("未能连上本机无线调试端口。请确认无线调试已开启，并重新填写无线调试主页上的连接端口。"),
+        SESSION("已连上本机端口，但无线调试安全会话或服务交接未完成。请核对主页的连接端口，并确认系统仍保留本机配对。"),
+        SESSION_TIMEOUT("已连上本机端口，等待无线调试安全会话或服务交接超时。请保持无线调试开启后重试。"),
+        HANDOFF_TIMEOUT("等待公开媒体服务握手超时。请确认无线调试仍开启，并重新核对主页的连接端口。");
+
+        public final String message;
+        StartFailure(String message) { this.message = message; }
+    }
+
+    public static final class StartException extends IOException {
+        public final StartFailure stage;
+        private StartException(StartFailure stage) { super(stage.message); this.stage = stage; }
+    }
 
     public static void pair(Context context, int port, String code) throws Exception {
         if (code == null || !code.matches("[0-9]{6}")) throw new IOException("请输入系统显示的六位配对码。");
@@ -68,18 +88,27 @@ public final class LocalActivation {
                 || !base.matches("/(?:data/app|mnt/expand/[a-fA-F0-9-]{36}/app)/(?:[a-zA-Z0-9_~+=-]+/)*com\\.stickerpocket\\.app-[a-zA-Z0-9_~+=-]+/base\\.apk")
                 || !base.equals(new File(base).getCanonicalPath())) throw new IOException("当前安装路径不受支持。");
         begin();
+        StartFailure stage = StartFailure.READ_IDENTITY;
+        AtomicBoolean expired = new AtomicBoolean();
         try {
             KeyPair identity = SavedIdentity.load(owner);
-            if (identity == null) throw new IOException("请先配对本机。");
+            if (identity == null) throw new StartException(StartFailure.NO_IDENTITY);
+            stage = StartFailure.CONNECT;
             try (Socket socket = new Socket()) {
-                ScheduledFuture<?> timeout = deadline(socket);
+                ScheduledFuture<?> timeout = deadline(socket, expired);
                 try {
                     connect(socket, port);
+                    stage = StartFailure.SESSION;
                     PublicReaderTransport.start(socket, identity, base, nonce);
                 } finally { timeout.cancel(false); }
             }
+        } catch (StartException known) {
+            throw known;
         } catch (Exception | LinkageError failure) {
-            throw new IOException("未能启动本机读取服务。请核对无线调试主页的连接端口和配对状态。");
+            if (stage == StartFailure.SESSION && (expired.get() || failure instanceof SocketTimeoutException)) {
+                stage = StartFailure.SESSION_TIMEOUT;
+            }
+            throw new StartException(stage);
         } finally { OPERATION.unlock(); }
     }
 
@@ -118,7 +147,12 @@ public final class LocalActivation {
     }
 
     private static ScheduledFuture<?> deadline(Socket socket) {
+        return deadline(socket, null);
+    }
+
+    private static ScheduledFuture<?> deadline(Socket socket, AtomicBoolean expired) {
         return TIMER.schedule(() -> {
+            if (expired != null) expired.set(true);
             try { socket.close(); } catch (IOException ignored) {}
         }, 20, TimeUnit.SECONDS);
     }

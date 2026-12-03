@@ -63,6 +63,7 @@ public final class ShizukuImportActivity extends Activity {
     private static final long[] WINDOWS_MS = {0, 600_000, 86_400_000, 604_800_000};
     private static final int PAGE_SIZE = 20;
     private static final int AUTH = 782;
+    private static final int EMBEDDED_SETUP = 786;
     private Session session;
     private TextView state, result;
     private Button allow, manager;
@@ -142,14 +143,9 @@ public final class ShizukuImportActivity extends Activity {
         folderActions.addView(button(this, "撤回授权", PAPER, PURPLE, v -> forgetFolder()));
         header.addView(folderActions);
         embeddedSetup = button(this, "启动内置 Shizuku 服务", LILAC, PURPLE,
-                v -> startActivity(new Intent(this, EmbeddedSetupActivity.class)));
+                v -> startActivityForResult(new Intent(this, EmbeddedSetupActivity.class), EMBEDDED_SETUP));
         header.addView(embeddedSetup, gap(this, -1, -2, 6));
-        String[] publicLabels = new String[PUBLIC.length];
-        for (int i = 0; i < PUBLIC.length; i++) publicLabels[i] = PUBLIC[i].label;
-        embeddedSources = button(this, "选择公开媒体目录", PURPLE, WHITE, v -> new AlertDialog.Builder(this)
-                .setTitle("选择内置服务要查找的目录")
-                .setItems(publicLabels, (dialog, which) -> session.select(FIRST_PUBLIC + which))
-                .setNegativeButton("取消", null).show());
+        embeddedSources = button(this, "选择公开媒体目录", PURPLE, WHITE, v -> choosePublicSource());
         header.addView(embeddedSources, -1, -2);
         showAdvanced = button(this, "已安装的外部 Shizuku", PAPER, PURPLE, v -> {
             session.expanded = !session.expanded;
@@ -322,6 +318,15 @@ public final class ShizukuImportActivity extends Activity {
         catch (android.content.ActivityNotFoundException e) { tell("请打开 Shizuku 管理器并启动服务，再返回这里。"); }
     }
 
+    private void choosePublicSource() {
+        if (session.collecting || !EmbeddedPublicProvider.isReady()) return;
+        String[] labels = new String[PUBLIC.length];
+        for (int i = 0; i < PUBLIC.length; i++) labels[i] = PUBLIC[i].label;
+        new AlertDialog.Builder(this).setTitle("选择内置服务要查找的目录")
+                .setItems(labels, (dialog, which) -> session.select(FIRST_PUBLIC + which))
+                .setNegativeButton("取消", null).show();
+    }
+
     private void tell(String value) { Toast.makeText(this, value, Toast.LENGTH_LONG).show(); }
 
     private boolean partialImages() {
@@ -362,6 +367,11 @@ public final class ShizukuImportActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int code, Intent data) {
         super.onActivityResult(request, code, data);
+        if (request == EMBEDDED_SETUP) {
+            leftMediaView = false;
+            if (code == RESULT_OK) choosePublicSource();
+            return;
+        }
         if (request == IMAGE_SETTINGS) {
             leftMediaView = false;
             if (!session.collecting && LocalStickerFiles.hasMediaRead(this)) session.select(MEDIA);

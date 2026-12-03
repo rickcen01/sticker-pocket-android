@@ -2,6 +2,8 @@ package com.stickerpocket.app;
 
 import android.os.Process;
 
+import java.util.List;
+
 /** The built-in UserService exposes only these public media locations. */
 public final class PublicStickerService extends ScopedGifFiles {
     public PublicStickerService(int ownerUid) {
@@ -11,5 +13,9 @@ public final class PublicStickerService extends ScopedGifFiles {
 
     @Override String sourceFolder(String source) {
         return PublicMediaFolder.directoryFor(source);
+    }
+
+    @Override List<String> publicFolders(String source) {
+        return PublicMediaFolder.directoriesFor(source);
     }
 }
