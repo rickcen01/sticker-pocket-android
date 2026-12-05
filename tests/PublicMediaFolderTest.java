@@ -36,6 +36,11 @@ public final class PublicMediaFolderTest {
             } catch (IllegalArgumentException unknown) { }
         }
         java.util.Set<String> histories = new java.util.HashSet<>();
+        if (!ChatMediaSource.douyinImageFolders().equals(List.of("Android/data/com.ss.android.ugc.aweme",
+                "Android/media/com.ss.android.ugc.aweme", "DCIM/Douyin", "Pictures/Douyin"))
+                || ChatMediaSource.forCache(ChatMediaSource.DOUYIN_ALL) != null
+                || ChatMediaSource.DOUYIN.historyKey(false).equals("douyin_cached_animations"))
+            throw new AssertionError("Combined Douyin scan must have fixed roots and a fresh reference");
         for (ChatMediaSource app : ChatMediaSource.values()) {
             if (ChatMediaSource.forId(app.id) != app || ChatMediaSource.forCache(app.cacheId) != app
                     || ChatMediaSource.forOriginals(app.originals.id) != app

@@ -40,12 +40,14 @@ final class FloatingStickerPanel extends LinearLayout {
     private final FrameLayout body;
     private final GridView grid;
     private final TextView title, hint, empty;
-    private final Button back;
+    private final Button back, multi, batchSend;
     private final LinearLayout shortcuts;
     private final Tiles tiles;
     private final int tileSize;
     private ScrollView sheet;
     private boolean sending;
+    private boolean selecting;
+    private final StickerSelection selection = new StickerSelection();
 
     FloatingStickerPanel(CollectorService host, Library library, int panelWidth) {
         super(host);
@@ -63,8 +65,17 @@ final class FloatingStickerPanel extends LinearLayout {
         header.addView(back);
         back.setVisibility(GONE);
         title = text(host, "我的表情", 19, INK, true);
+        title.setSingleLine();
+        title.setEllipsize(TextUtils.TruncateAt.END);
         pad(title, 3, 0, 0, 0);
         header.addView(title, new LayoutParams(0, -2, 1));
+        multi = compact("多选", PAPER, () -> {
+            if (sending) return;
+            selecting = !selecting;
+            selection.clear();
+            updateCollection();
+        });
+        header.addView(multi);
         header.addView(compact("收起", PAPER, host::foldPanel));
         addView(header, -1, -2);
         hint = text(host, host.sendHint(), 12, MUTED, false);
@@ -85,9 +96,13 @@ final class FloatingStickerPanel extends LinearLayout {
         grid.setClipToPadding(false);
         tiles = new Tiles();
         grid.setAdapter(tiles);
-        grid.setOnItemClickListener((parent, view, position, id) -> send(tiles.getItem(position)));
+        grid.setOnItemClickListener((parent, view, position, id) -> {
+            StickerStore.Item item = tiles.getItem(position);
+            if (selecting) { selection.toggle(item); updateCollection(); }
+            else send(item);
+        });
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
-            if (!sending) showFallback(tiles.getItem(position), null);
+            if (!sending && !selecting) showFallback(tiles.getItem(position), null);
             return true;
         });
         body.addView(grid, -1, -1);
@@ -101,6 +116,10 @@ final class FloatingStickerPanel extends LinearLayout {
         addShortcut("导入", this::showTools);
         addShortcut("表情库", host::showLibrary);
         addView(shortcuts, gap(host, -1, -2, 5));
+        batchSend = button(host, "", PURPLE, WHITE, v -> {
+            if (QuickSend.shareOriginals(host, selection.items())) host.foldPanel();
+        });
+        addView(batchSend, gap(host, -1, -2, 5));
         updateCollection();
     }
 
@@ -141,11 +160,19 @@ final class FloatingStickerPanel extends LinearLayout {
     }
 
     private void updateCollection() {
+        if (selecting && library.loaded) selection.refresh(library.items);
         tiles.notifyDataSetChanged();
         boolean noItems = library.items.isEmpty();
         empty.setText(!library.loaded ? "正在打开收藏…" : "还没有收藏。点下方「查找 GIF」或「导入」添加表情。");
         if (sheet == null) {
-            title.setText(noItems ? "我的表情" : "我的表情 · " + library.items.size());
+            title.setText(selecting ? "选择表情" : noItems ? "我的表情" : "我的表情 · " + library.items.size());
+            multi.setText(selecting ? "取消" : "多选");
+            multi.setVisibility(noItems && !selecting ? GONE : VISIBLE);
+            if (!sending) hint.setText(selecting ? "按点选顺序，将原件一次分享到目标应用。" : host.sendHint());
+            batchSend.setText("发送所选（" + selection.size() + "）");
+            batchSend.setEnabled(selection.size() > 0);
+            batchSend.setVisibility(selecting ? VISIBLE : GONE);
+            shortcuts.setVisibility(selecting ? GONE : VISIBLE);
             empty.setVisibility(noItems ? VISIBLE : GONE);
             grid.setVisibility(noItems ? GONE : VISIBLE);
         }
@@ -180,6 +207,8 @@ final class FloatingStickerPanel extends LinearLayout {
         empty.setVisibility(GONE);
         hint.setVisibility(GONE);
         shortcuts.setVisibility(GONE);
+        multi.setVisibility(GONE);
+        batchSend.setVisibility(GONE);
         back.setVisibility(VISIBLE);
         back.setEnabled(true);
         title.setText(label);
@@ -294,12 +323,17 @@ final class FloatingStickerPanel extends LinearLayout {
             if (job != null) job.cancel(true);
         }
         void bind(StickerStore.Item item) {
+            boolean gif = "image/gif".equals(item.mimeType);
+            boolean chosen = selecting && selection.contains(item.id);
+            setSelected(chosen);
+            badge.setText(selecting ? (chosen ? "✓ 已选" : "○ 选择") : "GIF");
+            badge.setBackground(shape(host, chosen ? PURPLE : 0xd247365f, 5));
+            badge.setVisibility(selecting || gif ? VISIBLE : GONE);
+            setContentDescription(selecting ? item.name + (chosen ? "，已选，再点取消" : "，未选，点按选择")
+                    : "发送" + (gif ? " GIF " : "图片 ") + item.name + "，长按选择其它发送方式");
             if (item.id.equals(id)) return;
             cancel();
             id = item.id;
-            boolean gif = "image/gif".equals(item.mimeType);
-            badge.setVisibility(gif ? VISIBLE : GONE);
-            setContentDescription("发送" + (gif ? " GIF " : "图片 ") + item.name + "，长按选择其它发送方式");
             Bitmap cached = library.cache.get(id);
             picture.setImageBitmap(cached);
             if (cached != null) return;

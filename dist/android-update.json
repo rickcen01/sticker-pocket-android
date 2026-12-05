@@ -1,9 +1,9 @@
 {
-  "version": "1.8.0",
-  "notes": "微信、QQ 和抖音均可扫描缓存动图和公开图片，按来源比较新增、查看命中目录并批量收藏。已有 Shizuku 授权时直接扫描，单 APK 的内置媒体服务也支持这六种来源。单张收藏后可立即分享原件。",
+  "version": "1.9.0",
+  "notes": "抖音默认合并扫描外部缓存和公开图片，列出静态图、动图及本机可解码的 HEIF/AVIF 原件，可切换只看动图。收藏库和悬浮球支持多选并按点选顺序一次分享，扫描后也可分享整批已收藏的原件。",
   "android": {
-    "versionCode": 16,
-    "sha256": "87a7104575aea6f9a995258b8f349fdd7cc1d3b35b69b376bf301948296474c5",
-    "url": "1.8.0/StickerPocket.apk"
+    "versionCode": 17,
+    "sha256": "9df67acc073f77643f689935167ba57fd9dbafceae7ae1fbc1a736b93778eac8",
+    "url": "1.9.0/StickerPocket.apk"
   }
 }

@@ -123,6 +123,15 @@ public final class PngFrameProbeTest {
         damagedOneFrame[oneFrame.length-1] ^= 1;
         corrupt(damagedOneFrame, damagedOneFrame.length, true, PngFrameProbe.Failure.CRC);
         byte[] plain = bytes(head,idat,end,n(0));
+        for (byte[] original : new byte[][]{bytes(head,idat,end), oneFrame, full}) {
+            byte[] wrapper = bytes(original, n(0));
+            try (PngFrameProbe p = new PngFrameProbe(new ByteArrayInputStream(wrapper), wrapper.length, true, true)) {
+                while (!p.complete()) p.step();
+                if (p.nativeLength() != original.length || p.animated() != (original == full)
+                        || !java.util.Arrays.equals(p.nativeDigest(), PngFrameProbe.sha256().digest(original)))
+                    throw new AssertionError("All-images mode must preserve just the validated static or animated original");
+            }
+        }
         try (PngFrameProbe p = new PngFrameProbe(new ByteArrayInputStream(plain), plain.length, true)) {
             while (!p.complete()) p.step();
             if (p.animated() || p.singleFrameApng() || p.nativeLength() != 0) throw new AssertionError("Plain PNG counted as APNG");

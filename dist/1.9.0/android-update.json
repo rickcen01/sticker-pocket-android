@@ -1,0 +1,9 @@
+{
+  "version": "1.9.0",
+  "notes": "抖音默认合并扫描外部缓存和公开图片，列出静态图、动图及本机可解码的 HEIF/AVIF 原件，可切换只看动图。收藏库和悬浮球支持多选并按点选顺序一次分享，扫描后也可分享整批已收藏的原件。",
+  "android": {
+    "versionCode": 17,
+    "sha256": "9df67acc073f77643f689935167ba57fd9dbafceae7ae1fbc1a736b93778eac8",
+    "url": "StickerPocket.apk"
+  }
+}

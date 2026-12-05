@@ -135,7 +135,8 @@ public final class ShizukuImportActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         pad(bar, 16, 4, 10, 4);
-        String title = cacheMode || publicMode ? "扫描" + chatApp.label + (cacheMode ? "缓存动图" : "公开图片") : "查找 GIF 原件";
+        String title = session.allDouyinImages ? "扫描抖音全部表情" : cacheMode || publicMode
+                ? "扫描" + chatApp.label + (cacheMode ? "缓存动图" : "公开图片") : "查找 GIF 原件";
         bar.addView(text(this, title, 23, INK, true),
                 new LinearLayout.LayoutParams(0, -2, 1));
         bar.addView(button(this, "返回", PAPER, PURPLE, v -> finish()));
@@ -163,7 +164,8 @@ public final class ShizukuImportActivity extends Activity {
         header.setOrientation(LinearLayout.VERTICAL);
         pad(header, 16, 4, 16, 6);
         if (cacheMode || publicMode) {
-            String description = cacheMode
+            String description = session.allDouyinImages ? "同时查抖音外部缓存和公开相册。默认显示静态图和动图，其中也可能有封面、头像和普通图片。"
+                    : session.douyinImages ? "查找抖音公开目录里的静态图和动图，包括本机可解码的 HEIF、AVIF 原件。" : cacheMode
                     ? "查找" + chatApp.label + "外部缓存里的 GIF、动态 WebP 和 APNG。可以按时间筛选，核对后批量收藏。"
                     : "查找" + chatApp.label + "公开目录里的 GIF、JPEG、PNG 和 WebP。普通照片也会显示。";
             header.addView(text(this, description, 14, MUTED, false));
@@ -179,7 +181,8 @@ public final class ShizukuImportActivity extends Activity {
                 else if (Build.VERSION.SDK_INT >= 30) openEmbeddedSetup();
             });
             header.addView(scanAction, gap(this, -1, -2, 8));
-            switchSource = button(this, publicMode ? "查看缓存动图" : "查看公开图片", LILAC, PURPLE, v -> {
+            String switchLabel = publicMode ? (chatApp == ChatMediaSource.DOUYIN ? "查看全部抖音表情" : "查看缓存动图") : "查看公开图片";
+            switchSource = button(this, switchLabel, LILAC, PURPLE, v -> {
                 startActivity(forApp(this, chatApp, !publicMode));
                 finish();
             });
@@ -211,7 +214,7 @@ public final class ShizukuImportActivity extends Activity {
             return;
         }
         ListView folders = new ListView(this);
-        String root = publicMode ? "/sdcard/" : "/sdcard/" + chatApp.cacheDirectory + "/";
+        String root = publicMode || session.allDouyinImages ? "/sdcard/" : "/sdcard/" + chatApp.cacheDirectory + "/";
         String detail = "扫描根目录\n" + root + "\n\n" + session.scanResults.size() + " 项，分布在 "
                 + lines.size() + " 个目录。下列路径相对于根目录。";
         if (chatApp == ChatMediaSource.WECHAT && cacheMode)
@@ -400,12 +403,7 @@ public final class ShizukuImportActivity extends Activity {
         outcome = text(this, "", 14, INK, true);
         outcome.setGravity(Gravity.CENTER);
         footer.addView(outcome);
-        shareCollected = button(this, "分享刚收藏的原件", LILAC, PURPLE, v -> {
-            if (session.lastCollected != null) {
-                try { startActivity(QuickSend.chooser(this, session.lastCollected)); }
-                catch (android.content.ActivityNotFoundException e) { tell("当前没有能接收图片的应用。"); }
-            }
-        });
+        shareCollected = button(this, "分享刚收藏的原件", LILAC, PURPLE, v -> QuickSend.shareOriginals(this, session.lastCollected));
         footer.addView(shareCollected, -1, -2);
         LinearLayout navigation = new LinearLayout(this);
         navigation.setGravity(Gravity.CENTER_VERTICAL);
@@ -465,7 +463,7 @@ public final class ShizukuImportActivity extends Activity {
         if ((publicMode || cacheMode) && session.source < 0 && "选择要查找的来源。".equals(session.note)) {
             result.setText(!session.readerAvailable() && !hasExternalManager && Build.VERSION.SDK_INT < 30
                     ? "可使用已授权的 Shizuku，或从手机相册导入原件。" : "");
-        } else result.setText(publicMode || label.isEmpty() ? session.note : label + "  ·  " + session.note);
+        } else result.setText(publicMode || session.allDouyinImages || label.isEmpty() ? session.note : label + "  ·  " + session.note);
         if (comparison != null) {
             boolean hasReference = session.reference != null && session.reference.time > 0;
             String description = "首次不加筛选地扫完后，会在本机记下对比起点。";
@@ -536,7 +534,9 @@ public final class ShizukuImportActivity extends Activity {
         enable(time, !session.collecting);
         footer.setVisibility(session.candidates.isEmpty() && session.batchNote.isEmpty() ? View.GONE : View.VISIBLE);
         outcome.setText(session.batchNote);
-        shareCollected.setVisibility(session.lastCollected != null && !session.collecting ? View.VISIBLE : View.GONE);
+        int shareCount = session.lastCollected.size();
+        shareCollected.setText(shareCount > 1 ? "分享这批原件（" + shareCount + "）" : "分享刚收藏的原件");
+        shareCollected.setVisibility(shareCount > 0 && !session.collecting ? View.VISIBLE : View.GONE);
         outcome.setVisibility(session.batchNote.isEmpty() ? View.GONE : View.VISIBLE);
         int pageCount = session.pageCount();
         position.setText("第 " + (pageCount == 0 ? 0 : session.page + 1) + " / " + pageCount
@@ -736,7 +736,7 @@ public final class ShizukuImportActivity extends Activity {
         final String id, name, path, originalMime;
         final long size, nativeLength, modified;
         String revision, parentPath, annotated = "";
-        boolean changed;
+        boolean changed, animated;
         boolean saved;
         String failure;
         Candidate(String id, String name, String path, long size, long modified, String originalMime, long nativeLength) {
@@ -757,7 +757,7 @@ public final class ShizukuImportActivity extends Activity {
                     Files.delete(temp.toPath());
                     linked = false;
                     if (!remote.copyOriginalTo(token, id, writer) || reader.getStatSize() != nativeLength) {
-                        throw new IOException("未能完整读取 APNG 原件，请重新扫描。");
+                        throw new IOException("未能完整读取 PNG 原件，请重新扫描。");
                     }
                 }
                 if (Os.lseek(reader.getFileDescriptor(), 0, OsConstants.SEEK_SET) != 0) throw new IOException("无法定位 APNG 原件。");
@@ -791,6 +791,8 @@ public final class ShizukuImportActivity extends Activity {
         final Context context;
         final boolean publicMode;
         final boolean cacheMode;
+        final boolean allDouyinImages;
+        final boolean douyinImages;
         final ChatScanHistory history;
         ChatScanHistory.Reference reference;
         final List<Candidate> scanResults = new ArrayList<>();
@@ -817,7 +819,7 @@ public final class ShizukuImportActivity extends Activity {
         };
         ShizukuImportActivity owner;
         IStickerFiles files;
-        StickerStore.Item lastCollected;
+        final List<StickerStore.Item> lastCollected = new ArrayList<>();
         ServiceConnection connection;
         String token;
         String connectionText = "", note = "选择要查找的来源。";
@@ -834,6 +836,8 @@ public final class ShizukuImportActivity extends Activity {
             this.chatApp = chatApp;
             this.publicMode = publicMode;
             this.cacheMode = cacheMode;
+            allDouyinImages = cacheMode && chatApp == ChatMediaSource.DOUYIN;
+            douyinImages = (cacheMode || publicMode) && chatApp == ChatMediaSource.DOUYIN;
             history = publicMode || cacheMode ? new ChatScanHistory(context, chatApp, publicMode) : null;
             String savedTree = history != null ? null
                     : context.getSharedPreferences(FOLDER_PREF, MODE_PRIVATE).getString("uri", null);
@@ -842,7 +846,7 @@ public final class ShizukuImportActivity extends Activity {
                 if (DocumentsContract.isTreeUri(restored) && LocalStickerFiles.hasTreeRead(context, restored)) tree = restored;
             }
             args = new Shizuku.UserServiceArgs(new ComponentName(context, StickerFilesService.class))
-                    .daemon(false).tag("gif-" + java.util.UUID.randomUUID()).processNameSuffix("gif_reader").version(6);
+                    .daemon(false).tag("gif-" + java.util.UUID.randomUUID()).processNameSuffix("gif_reader").version(7);
             Shizuku.addBinderDeadListener(died);
             Shizuku.addRequestPermissionResultListener(permission);
             Shizuku.addBinderReceivedListenerSticky(received);
@@ -1070,12 +1074,13 @@ public final class ShizukuImportActivity extends Activity {
             if (disposed || files == null || busy || source < 0) return;
             int version = generation;
             IStickerFiles remote = files;
-            String scope = cacheMode ? chatApp.cacheId : source >= FIRST_PUBLIC ? PUBLIC[source - FIRST_PUBLIC].id : SOURCES[source];
+            String scope = allDouyinImages ? ChatMediaSource.DOUYIN_ALL : cacheMode ? chatApp.cacheId
+                    : source >= FIRST_PUBLIC ? PUBLIC[source - FIRST_PUBLIC].id : SOURCES[source];
             boolean appResults = history != null;
             boolean moving = animatedOnly;
             long cutoff = timeRange == 0 ? 0 : System.currentTimeMillis() - WINDOWS_MS[timeRange];
             busy = true;
-            note = publicMode ? "正在扫描" + chatApp.label + "的公开图片…" : cacheMode
+            note = allDouyinImages ? "正在扫描抖音缓存和公开图片…" : publicMode ? "正在扫描" + chatApp.label + "的公开图片…" : cacheMode
                     ? "正在查找" + chatApp.label + "缓存中的 GIF、动态 WebP 和 APNG…" : "正在查找原生 GIF…";
             paint();
             io.execute(() -> {
@@ -1105,25 +1110,29 @@ public final class ShizukuImportActivity extends Activity {
                         List<String> mimes = appResults ? page.getStringArrayList("mimeTypes") : null;
                         List<String> keys = appResults ? page.getStringArrayList("pathKeys") : null;
                         long[] sizes = page.getLongArray("sizes"), modified = page.getLongArray("modified");
-                        long[] nativeLengths = cacheMode ? page.getLongArray("nativeLengths") : null;
+                        long[] nativeLengths = cacheMode || douyinImages ? page.getLongArray("nativeLengths") : null;
+                        boolean[] animations = douyinImages ? page.getBooleanArray("animated") : null;
                         if (ids == null || names == null || paths == null || sizes == null || modified == null
                                 || ids.size() != names.size() || ids.size() != paths.size()
                                 || ids.size() != sizes.length || ids.size() != modified.length
                                 || parents != null && parents.size() != ids.size()
                                 || nativeLengths != null && nativeLengths.length != ids.size()
+                                || douyinImages && (animations == null || animations.length != ids.size())
                                 || appResults && (mimes == null || mimes.size() != ids.size()
                                 || keys == null || keys.size() != ids.size())) {
                             throw new IOException("读取服务返回的数据不完整，请返回后重新查找。");
                         }
                         for (int i = 0; i < ids.size(); i++) {
                             String mime = appResults ? mimes.get(i) : null;
-                            if (appResults && !(publicMode && "image/jpeg".equals(mime) || "image/png".equals(mime)
-                                    || "image/webp".equals(mime) || "image/gif".equals(mime))) {
+                            OriginalImage.Search mode = douyinImages ? OriginalImage.Search.ALL_DOUYIN_IMAGES
+                                    : publicMode ? OriginalImage.Search.PUBLIC_ORIGINALS : OriginalImage.Search.CACHED_ANIMATIONS;
+                            if (appResults && !mode.accepts(mime, false)) {
                                 throw new IOException("读取服务返回了无法识别的原图格式。");
                             }
                             long length = Candidate.originalLength(sizes[i], mime, nativeLengths, i);
                             Candidate candidate = new Candidate(ids.get(i), names.get(i), paths.get(i), sizes[i], modified[i], mime, length);
                             if (parents != null) candidate.parentPath = parents.get(i);
+                            if (animations != null) candidate.animated = animations[i];
                             if (appResults) {
                                 String fingerprint = keys.get(i);
                                 if (fingerprint == null || !fingerprint.matches("[0-9a-f]{64}"))
@@ -1157,7 +1166,7 @@ public final class ShizukuImportActivity extends Activity {
                                     }
                                 }
                             }
-                            String formats = appResults ? formatSummary(formatCounts, cacheMode) : "";
+                            String formats = appResults ? formatSummary(formatCounts, cacheMode && !allDouyinImages) : "";
                             main.post(() -> {
                                 if (version != generation) return;
                                 if (appResults) {
@@ -1168,7 +1177,15 @@ public final class ShizukuImportActivity extends Activity {
                                     applyComparison();
                                 } else candidates.addAll(found);
                                 busy = false;
-                                if (publicMode) {
+                                if (douyinImages) {
+                                    int motions = 0;
+                                    for (Candidate item : found) if (item.animated) motions++;
+                                    int containers = formatCounts.getOrDefault(OriginalImage.HEIF, 0)
+                                            + formatCounts.getOrDefault(OriginalImage.AVIF, 0);
+                                    note = "找到 " + found.size() + " 张 · 静态 " + (found.size() - motions - containers)
+                                            + " · 动图 " + motions + (containers == 0 ? "" : " · HEIF/AVIF 原图 " + containers)
+                                            + "\n" + formats + "。已检查 " + examined + " 项。 " + status;
+                                } else if (publicMode) {
                                     String count = found.isEmpty() ? "没有找到符合条件的" + chatApp.label + "公开图片。"
                                             : "找到 " + found.size() + " 张候选图片。";
                                     note = count + (found.isEmpty() ? "" : "\n" + formats + "\n") + "已检查 " + examined + " 项。 " + status;
@@ -1190,7 +1207,7 @@ public final class ShizukuImportActivity extends Activity {
                         if (now - lastUpdate >= 250) {
                             lastUpdate = now;
                             int count = found.size();
-                            String progress = cacheMode ? "已检查 " + examined + " 项，" + (count == 0
+                            String progress = cacheMode && !allDouyinImages ? "已检查 " + examined + " 项，" + (count == 0
                                     ? "正在核对 GIF、动态 WebP 和 APNG…" : "正在整理结果…\n" + formatSummary(formatCounts, true))
                                     : "正在查找，已找到 " + count + (appResults ? " 张候选图片" : " 个 GIF") + "，已检查 " + examined + " 项…";
                             main.post(() -> {
@@ -1218,7 +1235,11 @@ public final class ShizukuImportActivity extends Activity {
             int gif = counts.getOrDefault("image/gif", 0), webp = counts.getOrDefault("image/webp", 0);
             int png = counts.getOrDefault("image/png", 0);
             if (cacheMode) return "GIF " + gif + " · 动态 WebP " + webp + " · APNG " + png;
-            return "JPEG " + counts.getOrDefault("image/jpeg", 0) + " · PNG " + png + " · WebP " + webp + " · GIF " + gif;
+            String summary = "JPEG " + counts.getOrDefault("image/jpeg", 0) + " · PNG " + png + " · WebP " + webp + " · GIF " + gif;
+            for (String type : new String[]{OriginalImage.HEIF, OriginalImage.AVIF, OriginalImage.BMP}) {
+                if (counts.containsKey(type)) summary += " · " + StickerStore.formatName(type) + " " + counts.get(type);
+            }
+            return summary;
         }
 
         void collectSelected() {
@@ -1231,7 +1252,7 @@ public final class ShizukuImportActivity extends Activity {
             int version = generation;
             IStickerFiles remote = files;
             collecting = true;
-            lastCollected = null;
+            lastCollected.clear();
             batchNote = "正在收藏 0 / " + batch.size();
             paint();
             io.execute(() -> {
@@ -1240,7 +1261,7 @@ public final class ShizukuImportActivity extends Activity {
                 Map<Candidate, String> errors = new HashMap<>();
                 Map<String, String> links = new HashMap<>();
                 Map<Candidate, String> annotations = new HashMap<>();
-                StickerStore.Item single = null;
+                Map<String, StickerStore.Item> shareable = new java.util.LinkedHashMap<>();
                 for (Candidate item : batch) {
                     try {
                         if (!remote.asBinder().isBinderAlive()) throw new IOException("读取服务已断开。");
@@ -1252,7 +1273,7 @@ public final class ShizukuImportActivity extends Activity {
                                     ? StickerStore.addGif(context, input, item.name, label) : StickerStore.add(context, input, item.name, label);
                         }
                         if (item.revision != null) links.put(item.revision, stored.id);
-                        if (batch.size() == 1) single = stored;
+                        shareable.put(stored.id, stored);
                         annotations.put(item, TextUtils.join("、", stored.chatSources));
                         if (stored.duplicate) duplicates++;
                         else added++;
@@ -1273,12 +1294,11 @@ public final class ShizukuImportActivity extends Activity {
                 }
                 String summary = "收藏完成：新增 " + added + " · 重复 " + duplicates + " · 失败 " + errors.size();
                 if (history != null && !links.isEmpty()) history.link(links);
-                StickerStore.Item shareable = single;
                 main.post(() -> {
                     collecting = false;
                     if (disposed) return;
                     if (version == generation) {
-                        lastCollected = shareable;
+                        lastCollected.addAll(shareable.values());
                         for (Candidate item : batch) {
                             item.failure = errors.get(item);
                             item.saved = item.failure == null;
@@ -1321,7 +1341,7 @@ public final class ShizukuImportActivity extends Activity {
             selected.clear();
             page = 0;
             batchNote = "";
-            lastCollected = null;
+            lastCollected.clear();
             busy = false;
         }
 
@@ -1421,9 +1441,11 @@ public final class ShizukuImportActivity extends Activity {
                 String size = candidate.nativeLength < 0 ? "大小未知" : Formatter.formatShortFileSize(getContext(), candidate.nativeLength);
                 String format = "";
                 if (candidate.originalMime != null) {
-                    // The cache source emits PNG only after verifying multiple APNG frames.
-                    String label = session.cacheMode && "image/png".equals(candidate.originalMime)
+                    boolean animatedPng = session.douyinImages ? candidate.animated : session.cacheMode;
+                    String label = animatedPng && "image/png".equals(candidate.originalMime)
                             ? "APNG" : StickerStore.formatName(candidate.originalMime);
+                    if (session.douyinImages && !OriginalImage.isHeifFamily(candidate.originalMime))
+                        label += candidate.animated ? " 动图" : " 静态";
                     format = label + " · ";
                 }
                 String source = session.history == null ? "" : candidate.annotated.isEmpty() ? "聊天来源未提供\n" : "手动标注 · " + candidate.annotated + "\n";

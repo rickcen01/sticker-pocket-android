@@ -56,6 +56,11 @@ public class MainActivity extends Activity {
     private final Shizuku.OnBinderDeadListener shizukuDisconnected = this::showShizukuState;
     private final Runnable embeddedChanged = this::showShizukuState;
     private ListView library;
+    private final StickerSelection selection = new StickerSelection();
+    private boolean selecting;
+    private LinearLayout batchBar;
+    private Button batchSend;
+    private Runnable removeBatchBack;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -63,6 +68,8 @@ public class MainActivity extends Activity {
             filter = saved.getString("filter", "");
             exportId = saved.getString("exportId");
             sourceFilter = saved.getString("sourceFilter");
+            selecting = saved.getBoolean("selecting");
+            selection.restore(saved.getStringArrayList("selectedOriginals"));
         }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -80,6 +87,13 @@ public class MainActivity extends Activity {
         rows = new LibraryRows(this);
         library.setAdapter(rows);
         root.addView(library, new LinearLayout.LayoutParams(-1, 0, 1));
+        batchBar = new LinearLayout(this);
+        pad(batchBar, 14, 4, 14, 6);
+        batchBar.addView(button(this, "取消", PAPER, PURPLE, v -> endSelection()));
+        batchSend = button(this, "", PURPLE, WHITE, v -> QuickSend.shareOriginals(this, selection.items()));
+        batchBar.addView(batchSend, new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(batchBar, -1, -2);
+        renderSelection();
         setContentView(root);
         if (saved == null) consume(getIntent());
     }
@@ -124,6 +138,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (removeBatchBack != null) removeBatchBack.run();
         rows.close();
         super.onDestroy();
     }
@@ -133,6 +148,8 @@ public class MainActivity extends Activity {
         state.putString("filter", filter);
         state.putString("exportId", exportId);
         state.putString("sourceFilter", sourceFilter);
+        state.putBoolean("selecting", selecting);
+        state.putStringArrayList("selectedOriginals", selection.ids());
     }
 
     boolean heartLibrary() { return false; }
@@ -211,6 +228,7 @@ public class MainActivity extends Activity {
         count = text(this, "", 13, MUTED, false);
         pad(count, 8, 3, 1, 0);
         title.addView(count, new LinearLayout.LayoutParams(0, -2, 1));
+        title.addView(button(this, "多选", LILAC, PURPLE, v -> beginSelection(null)));
         title.addView(button(this, "＋ 导入", LILAC, PURPLE, v -> importMenu()));
         head.addView(title, gap(this, -1, -2, 20));
         HorizontalScrollView scroll = new HorizontalScrollView(this);
@@ -243,6 +261,8 @@ public class MainActivity extends Activity {
                 if (isDestroyed() || version != refreshVersion) return;
                 all.clear();
                 all.addAll(items);
+                selection.refresh(all);
+                renderSelection();
                 displayItems();
             });
         });
@@ -281,6 +301,47 @@ public class MainActivity extends Activity {
     }
 
     boolean filteringBySource() { return sourceFilter != null; }
+
+    boolean selecting() { return selecting; }
+    boolean selected(String id) { return selection.contains(id); }
+
+    void beginSelection(StickerStore.Item first) {
+        selecting = true;
+        if (first != null && !selection.contains(first.id)) selection.toggle(first);
+        renderSelection();
+    }
+
+    void openTile(StickerStore.Item item) {
+        if (!selecting) { preview(item); return; }
+        selection.toggle(item);
+        renderSelection();
+    }
+
+    private void endSelection() {
+        selection.clear();
+        selecting = false;
+        renderSelection();
+    }
+
+    private void renderSelection() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && selecting && removeBatchBack == null) {
+            android.window.OnBackInvokedCallback back = this::endSelection;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+            removeBatchBack = () -> getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(back);
+        } else if (!selecting && removeBatchBack != null) {
+            removeBatchBack.run();
+            removeBatchBack = null;
+        }
+        batchBar.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        batchSend.setText("发送所选（" + selection.size() + "）");
+        batchSend.setEnabled(selection.size() > 0 && !all.isEmpty());
+        rows.notifyDataSetChanged();
+    }
+
+    @Override public void onBackPressed() {
+        if (selecting) endSelection();
+        else super.onBackPressed();
+    }
 
     void chooseSource() {
         LinkedHashSet<String> known = new LinkedHashSet<>();

@@ -18,6 +18,10 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.Toast;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.function.Consumer;
 
 /** One user tap, one delivery attempt, bound to the input session present when the panel opened. */
@@ -204,8 +208,47 @@ final class QuickSend {
     }
 
     static Intent chooser(Context context, StickerStore.Item item) {
-        return Intent.createChooser(shareIntent(context, item), "分享表情原件").putExtra(
+        return chooser(context, Collections.singletonList(item));
+    }
+
+    static Intent shareIntent(Context context, List<StickerStore.Item> items) {
+        if (items.isEmpty()) throw new IllegalArgumentException("请先选择表情。");
+        if (items.size() == 1) return shareIntent(context, items.get(0));
+        ArrayList<Uri> uris = new ArrayList<>(items.size());
+        LinkedHashSet<String> types = new LinkedHashSet<>();
+        for (StickerStore.Item item : items) {
+            uris.add(StickerStore.uri(context, item));
+            types.add(item.mimeType);
+        }
+        ClipData clip = new ClipData("表情原件", types.toArray(new String[0]), new ClipData.Item(uris.get(0)));
+        for (int i = 1; i < uris.size(); i++) clip.addItem(new ClipData.Item(uris.get(i)));
+        Intent send = new Intent(Intent.ACTION_SEND_MULTIPLE)
+                .setType(types.size() == 1 ? items.get(0).mimeType : "image/*")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(clip);
+        return send;
+    }
+
+    static Intent chooser(Context context, List<StickerStore.Item> items) {
+        String title = items.size() == 1 ? "分享表情原件" : "分享 " + items.size() + " 张表情原件";
+        return Intent.createChooser(shareIntent(context, items), title).putExtra(
                 Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[]{new ComponentName(context, ReceiveActivity.class)});
+    }
+
+    static boolean shareOriginals(Context context, List<StickerStore.Item> items) {
+        if (items.isEmpty()) return false;
+        try {
+            Intent share = chooser(context, items);
+            if (!(context instanceof android.app.Activity)) share.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(share);
+            return true;
+        } catch (RuntimeException failure) {
+            String message = failure.getCause() instanceof android.os.TransactionTooLargeException
+                    ? "这批表情超过系统分享容量，请减少所选数量。" : "无法打开系统分享面板。";
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+            return false;
+        }
     }
 
     void share(StickerStore.Item item) {

@@ -46,6 +46,7 @@ final class PngFrameProbe implements FrameProbe {
     private final DataInputStream in;
     private final long size;
     private final boolean allowCacheTrailer;
+    private final boolean includeStill;
     private final MessageDigest cacheDigest;
     private byte[] nativeDigest;
     private final byte[] buffer = new byte[16 * 1024], prefix = new byte[26];
@@ -59,18 +60,23 @@ final class PngFrameProbe implements FrameProbe {
     }
 
     PngFrameProbe(InputStream input, long size, boolean allowCacheTrailer) {
+        this(input, size, allowCacheTrailer, false);
+    }
+
+    PngFrameProbe(InputStream input, long size, boolean allowCacheTrailer, boolean includeStill) {
         InputStream buffered = new BufferedInputStream(input);
         cacheDigest = allowCacheTrailer ? sha256() : null;
         // The digest covers only bytes consumed by this parser, even when the stream buffers ahead.
         in = new DataInputStream(cacheDigest == null ? buffered : new DigestInputStream(buffered, cacheDigest));
         this.size = size;
         this.allowCacheTrailer = allowCacheTrailer;
+        this.includeStill = includeStill;
     }
 
     @Override public boolean complete() { return complete; }
     @Override public boolean animated() { return complete && frames > 1; }
     boolean singleFrameApng() { return complete && frames == 1 && declared == 1; }
-    /** Length through the CRC of IEND. Only verified animations can supply an original. */
+    /** Length through the CRC of IEND for originals requested by this scan. */
     long nativeLength() { return nativeLength; }
     byte[] nativeDigest() { return nativeDigest == null ? null : nativeDigest.clone(); }
 
@@ -102,7 +108,7 @@ final class PngFrameProbe implements FrameProbe {
             tag = in.readInt();
             if (length > size - offset - 12) throw invalid(Failure.LENGTH);
             if ((chunks == 1) != (tag == IHDR)) throw invalid(Failure.ORDER);
-            if (tag == IDAT && declared == 0) {
+            if (tag == IDAT && declared == 0 && !includeStill) {
                 // acTL must precede the first IDAT. Stop before reading a static image's pixel data.
                 complete = true;
                 return;
@@ -168,9 +174,9 @@ final class PngFrameProbe implements FrameProbe {
                 break;
             case IEND:
                 if (length != 0) throw invalid(Failure.LENGTH);
-                if (!defaultHasBytes || !frameHasBytes || frames != declared) throw invalid(Failure.FRAMES);
+                if (!defaultHasBytes || declared > 0 && !frameHasBytes || frames != declared) throw invalid(Failure.FRAMES);
                 if (offset != size && !allowCacheTrailer) throw invalid(Failure.TRAILING);
-                if (frames > 1) {
+                if (frames > 1 || includeStill) {
                     nativeLength = offset;
                     if (offset < size) nativeDigest = cacheDigest.digest();
                 }

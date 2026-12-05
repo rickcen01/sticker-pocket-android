@@ -59,6 +59,10 @@ public final class OriginalImageTest {
         byte[] multiple = bytes(head, chunk("acTL", bytes(n(2), n(0))), control(0), idat,
                 control(1), chunk("fdAT", bytes(n(2), pixels)), end);
         for (boolean onlyMoving : new boolean[]{false, true}) {
+            OriginalImage.Search all = OriginalImage.Search.ALL_DOUYIN_IMAGES;
+            check(includesPng(all, onlyMoving, multiple));
+            check(includesPng(all, onlyMoving, still) == !onlyMoving && includesPng(all, onlyMoving, single) == !onlyMoving);
+            check(all.accepts(OriginalImage.JPEG, onlyMoving) == !onlyMoving && all.accepts(OriginalImage.HEIF, onlyMoving) == !onlyMoving);
             OriginalImage.Search cache = OriginalImage.Search.CACHED_ANIMATIONS;
             check(includesPng(cache, onlyMoving, multiple));
             check(!includesPng(cache, onlyMoving, still) && !includesPng(cache, onlyMoving, single));
@@ -130,6 +134,12 @@ public final class OriginalImageTest {
         byte[] withMetadata = meta.toByteArray();
         write32(withMetadata, 4, withMetadata.length - 8);
         check(!animated(withMetadata));
-        System.out.println("PASS: image signatures, WebP structure, APNG source filters and bounded static PNG reads");
+        byte[] heif = bytes(n(20), ascii("ftyp"), ascii("heic"), n(0), ascii("mif1"));
+        byte[] avif = bytes(n(20), ascii("ftyp"), ascii("mif1"), n(0), ascii("avif"));
+        byte[] movie = bytes(n(20), ascii("ftyp"), ascii("mp42"), ascii("avif"), ascii("isom"), ascii("avif"));
+        check(OriginalImage.HEIF.equals(OriginalImage.mime(heif, heif.length)));
+        check(OriginalImage.AVIF.equals(OriginalImage.mime(avif, avif.length)));
+        check(OriginalImage.mime(movie, movie.length) == null);
+        System.out.println("PASS: GIF, WebP, APNG, still images and HEIF/AVIF brands with video exclusions");
     }
 }

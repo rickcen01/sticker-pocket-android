@@ -362,6 +362,14 @@ public final class StickerStore {
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(original.getPath(), bounds);
         extension(bounds.outMimeType);
+        if (OriginalImage.isHeifFamily(bounds.outMimeType)) {
+            byte[] prefix = new byte[(int) Math.min(original.length(), OriginalImage.PREFIX_BYTES)];
+            try (DataInputStream header = new DataInputStream(new FileInputStream(original))) {
+                header.readFully(prefix);
+            }
+            String mime = OriginalImage.mime(prefix, prefix.length);
+            if (OriginalImage.AVIF.equals(mime)) bounds.outMimeType = mime;
+        }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw new IOException("图片文件不完整。");
         if (bounds.outWidth > MAX_SIDE || bounds.outHeight > MAX_SIDE
                 || (long) bounds.outWidth * bounds.outHeight > MAX_PIXELS) {
