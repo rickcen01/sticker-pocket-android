@@ -50,10 +50,11 @@ public class MainActivity extends Activity {
     private LibraryRows rows;
     private LinearLayout chips;
     TextView count;
-    private Button serviceButton;
+    private Button serviceButton, connectReader;
     private TextView shizukuState;
     private final Shizuku.OnBinderReceivedListener shizukuConnected = this::showShizukuState;
     private final Shizuku.OnBinderDeadListener shizukuDisconnected = this::showShizukuState;
+    private final Runnable embeddedChanged = this::showShizukuState;
     private ListView library;
 
     @Override public void onCreate(Bundle saved) {
@@ -99,6 +100,7 @@ public class MainActivity extends Activity {
         if (shizukuState != null) {
             Shizuku.addBinderReceivedListenerSticky(shizukuConnected);
             Shizuku.addBinderDeadListener(shizukuDisconnected);
+            EmbeddedPublicProvider.addListener(embeddedChanged);
         }
         getContentResolver().registerContentObserver(Uri.parse("content://" + getPackageName() + ".stickers"),
                 true, observer);
@@ -115,6 +117,7 @@ public class MainActivity extends Activity {
         if (shizukuState != null) {
             Shizuku.removeBinderReceivedListener(shizukuConnected);
             Shizuku.removeBinderDeadListener(shizukuDisconnected);
+            EmbeddedPublicProvider.removeListener(embeddedChanged);
         }
         getContentResolver().unregisterContentObserver(observer);
         super.onStop();
@@ -173,15 +176,27 @@ public class MainActivity extends Activity {
         art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         hero.addView(art, dp(this, getResources().getConfiguration().screenWidthDp < 360 ? 70 : 100), dp(this, 110));
         if (android.os.Build.VERSION.SDK_INT >= 30) {
-            head.addView(button(this, "一键配对并连接 Shizuku", PURPLE, WHITE,
-                    v -> startActivity(new Intent(this, QuickConnectActivity.class))));
+            connectReader = button(this, "连接媒体服务", PURPLE, WHITE, v -> {
+                boolean managerPresent = getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api") != null;
+                startActivity(new Intent(this, managerPresent || Shizuku.pingBinder()
+                        ? QuickConnectActivity.class : EmbeddedSetupActivity.class));
+            });
+            head.addView(connectReader);
             shizukuState = text(this, "", 14, MUTED, false);
             shizukuState.setGravity(Gravity.CENTER);
             head.addView(shizukuState, gap(this, -1, -2, 5));
         }
         head.addView(button(this, "扫描微信缓存动图", LILAC, PURPLE,
-                v -> startActivity(new Intent(this, ShizukuImportActivity.class)
-                        .setAction(ShizukuImportActivity.LEGACY_WECHAT))), gap(this, -1, -2, 8));
+                v -> startActivity(ShizukuImportActivity.forApp(this, ChatMediaSource.WECHAT, false))), gap(this, -1, -2, 8));
+        LinearLayout sources = new LinearLayout(this);
+        for (ChatMediaSource app : new ChatMediaSource[]{ChatMediaSource.QQ, ChatMediaSource.DOUYIN}) {
+            Button scan = button(this, "扫描" + app.label + "表情", LILAC, PURPLE,
+                    v -> startActivity(ShizukuImportActivity.forApp(this, app, false)));
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, -2, 1);
+            if (app == ChatMediaSource.DOUYIN) layout.leftMargin = dp(this, 6);
+            sources.addView(scan, layout);
+        }
+        head.addView(sources, gap(this, -1, -2, 4));
         head.addView(hero, gap(this, -1, -2, 8));
         head.addView(button(this, "微信爱心表情", LILAC, PURPLE,
                 v -> startActivity(new Intent(this, WechatHeartsActivity.class))), gap(this, -1, -2, 8));
@@ -208,12 +223,16 @@ public class MainActivity extends Activity {
 
     private void showShizukuState() {
         if (shizukuState == null) return;
-        String status = "Shizuku 未连接";
+        boolean connected = false, granted = false;
         try {
-            if (Shizuku.pingBinder()) status = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-                    ? "Shizuku 已连接并授权" : "Shizuku 已连接，等待授权";
+            connected = Shizuku.pingBinder() && !Shizuku.isPreV11() && Shizuku.getVersion() >= 12;
+            granted = connected && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
         } catch (RuntimeException disconnected) { /* Binder state may change during a service restart. */ }
-        shizukuState.setText(status);
+        boolean embedded = EmbeddedPublicProvider.isReady();
+        connectReader.setVisibility(granted || embedded ? View.GONE : View.VISIBLE);
+        connectReader.setText(connected ? "授权 Shizuku" : "连接媒体服务");
+        shizukuState.setText(granted ? "Shizuku 已连接并授权" : embedded ? "已连接内置媒体服务"
+                : connected ? "Shizuku 已连接，等待授权" : "媒体服务未连接");
     }
 
     private void refresh() {
@@ -316,7 +335,7 @@ public class MainActivity extends Activity {
 
     private void guide() {
         new AlertDialog.Builder(this).setTitle("怎样收藏 GIF 原件")
-            .setMessage("点「查找聊天 GIF」，从相册或授权文件夹查找原件。打开「只看动图」，按更新时间筛选，跨页勾选后点「收藏所选」。\n\nAndroid 11 及以上可在本应用启动内置 Shizuku 用户服务，直接查找下载、图片和聊天应用的公开媒体目录，包括没有扩展名或未进相册的 GIF。只保存在聊天应用受保护缓存里的表情，可从来源应用分享或导出原件。")
+            .setMessage("在首页选择微信、QQ 或抖音，可扫描缓存动图和公开图片。按更新时间筛选，跨页勾选后点「收藏所选」。收藏一张后可直接分享原件。\n\n已授权的 Shizuku 可直接扫描。Android 11 及以上也能在表情口袋里启动内置媒体服务。手机相册和已授权文件夹可从「查找聊天 GIF」进入。")
             .setNeutralButton("快发与图片键盘", (d, w) -> launch(new Intent(this, KeyboardSetupActivity.class)))
             .setNegativeButton("软件更新", (d, w) -> launch(new Intent(this, UpdateActivity.class)))
             .setPositiveButton("知道了", null).show();
@@ -333,7 +352,7 @@ public class MainActivity extends Activity {
     private void findChatGifs() { startActivity(new Intent(this, ShizukuImportActivity.class)); }
 
     private void scanWechat() {
-        startActivity(new Intent(this, ShizukuImportActivity.class).setAction(ShizukuImportActivity.SCAN_WECHAT));
+        startActivity(ShizukuImportActivity.forApp(this, ChatMediaSource.WECHAT, true));
     }
 
     void pick(boolean gifOnly) {

@@ -59,7 +59,7 @@ public final class OriginalImageTest {
         byte[] multiple = bytes(head, chunk("acTL", bytes(n(2), n(0))), control(0), idat,
                 control(1), chunk("fdAT", bytes(n(2), pixels)), end);
         for (boolean onlyMoving : new boolean[]{false, true}) {
-            OriginalImage.Search cache = OriginalImage.Search.WECHAT_ANIMATIONS;
+            OriginalImage.Search cache = OriginalImage.Search.CACHED_ANIMATIONS;
             check(includesPng(cache, onlyMoving, multiple));
             check(!includesPng(cache, onlyMoving, still) && !includesPng(cache, onlyMoving, single));
             check(!includesPng(OriginalImage.Search.GIF_ONLY, onlyMoving, multiple));
@@ -83,7 +83,7 @@ public final class OriginalImageTest {
     }
 
     public static void main(String[] args) throws IOException {
-        OriginalImage.Search old = OriginalImage.Search.GIF_ONLY, cache = OriginalImage.Search.WECHAT_ANIMATIONS;
+        OriginalImage.Search old = OriginalImage.Search.GIF_ONLY, cache = OriginalImage.Search.CACHED_ANIMATIONS;
         OriginalImage.Search albums = OriginalImage.Search.PUBLIC_ORIGINALS;
         check(old.accepts(OriginalImage.GIF,false) && !old.needsFrameStructure(OriginalImage.GIF,false));
         check(!old.accepts(OriginalImage.WEBP,false) && !old.accepts(OriginalImage.PNG,true));

@@ -1,9 +1,9 @@
 {
-  "version": "1.7.1",
-  "notes": "微信缓存扫描增加多帧动态 PNG（APNG）识别，原样保留到动画结束标记的字节。单帧文件单独计数。新增「查看命中目录」，可在本机核对原件所在路径和各目录数量。",
+  "version": "1.8.0",
+  "notes": "微信、QQ 和抖音均可扫描缓存动图和公开图片，按来源比较新增、查看命中目录并批量收藏。已有 Shizuku 授权时直接扫描，单 APK 的内置媒体服务也支持这六种来源。单张收藏后可立即分享原件。",
   "android": {
-    "versionCode": 15,
-    "sha256": "29c99cb01647565f0e19a4ba03413a7087e856ca8b1fadad9b70ee5d49e39187",
-    "url": "1.7.1/StickerPocket.apk"
+    "versionCode": 16,
+    "sha256": "87a7104575aea6f9a995258b8f349fdd7cc1d3b35b69b376bf301948296474c5",
+    "url": "1.8.0/StickerPocket.apk"
   }
 }

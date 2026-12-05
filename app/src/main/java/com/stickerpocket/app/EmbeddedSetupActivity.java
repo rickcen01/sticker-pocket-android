@@ -39,7 +39,7 @@ public final class EmbeddedSetupActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        setTitle("本机公开媒体服务");
+        setTitle("内置媒体服务");
         setup = (Setup) getLastNonConfigurationInstance();
         if (setup == null) setup = new Setup(getApplicationContext());
         setup.host = this;
@@ -52,8 +52,8 @@ public final class EmbeddedSetupActivity extends Activity {
         page.setFocusableInTouchMode(true);
         PocketUi.pad(page, 24, 24, 24, 28);
         scroll.addView(page, -1, -2);
-        text("本机公开媒体服务", 26, true);
-        text("连接后可以选择微信、QQ、抖音的公开导出目录，或查看下载和图片目录中的 GIF。", 15, false);
+        text("内置媒体服务", 26, true);
+        text("授权后，表情口袋可以读取微信、QQ、抖音的外部媒体缓存和公开相册，以及下载和图片目录里的 GIF。扫描时只读取你选择的来源。", 15, false);
         state = text("", 17, true);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -64,10 +64,10 @@ public final class EmbeddedSetupActivity extends Activity {
             pairPort = field("配对端口", false);
             code = field("六位配对码", true);
             pairButton = button("与本机配对", false, v -> pair());
-            text("启动公开媒体服务", 20, true);
+            text("启动内置媒体服务", 20, true);
             text("关闭配对弹窗，在「无线调试」主页找到「IP 地址和端口」。只填写此处冒号后的连接端口。", 15, false);
             connectionPort = field("连接端口", false);
-            startButton = button("授权并启动公开媒体服务", true, v -> {
+            startButton = button("授权并启动内置媒体服务", true, v -> {
                 if (EmbeddedPublicProvider.isReady()) {
                     setResult(RESULT_OK);
                     finish();
@@ -80,10 +80,10 @@ public final class EmbeddedSetupActivity extends Activity {
         }
         feedback = text("", 15, false);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        stopButton = button("停止公开媒体服务", false, v -> setup.stop());
+        stopButton = button("停止内置媒体服务", false, v -> setup.stop());
         if (Build.VERSION.SDK_INT >= 30) {
             forgetButton = button("清除本机配对", false, v -> new AlertDialog.Builder(this)
-                    .setTitle("清除本机配对？").setMessage("将停止公开媒体服务，并清除表情口袋保存的本机配对凭据。"
+                    .setTitle("清除本机配对？").setMessage("将停止内置媒体服务，并清除表情口袋保存的本机配对凭据。"
                             + "你也可以在系统无线调试的「已配对的设备」中移除对应记录。")
                     .setNegativeButton("取消", null).setPositiveButton("停止并清除", (d, w) -> setup.forget()).show());
         }
@@ -171,15 +171,15 @@ public final class EmbeddedSetupActivity extends Activity {
             return;
         }
         boolean idle = setup.operation == Operation.IDLE;
-        if (ready) state.setText("公开媒体服务已连接");
-        else if (pending) state.setText("等待公开媒体服务握手");
+        if (ready) state.setText("内置媒体服务已连接");
+        else if (pending) state.setText("等待内置媒体服务握手");
         else if (Build.VERSION.SDK_INT < 30) state.setText("本机无线调试配对需要 Android 11 或更高版本。当前系统可在「查找 GIF」选择图库或文件夹。");
         else {
             SharedPreferences history = getSharedPreferences(EmbeddedPublicProvider.STATUS_PREFS, MODE_PRIVATE);
             long last = history.getLong("lastHandshake", 0);
             String lastTime = last == 0 ? "" : android.text.format.DateUtils.formatDateTime(this, last,
                     android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME);
-            String status = "公开媒体服务未连接";
+            String status = "内置媒体服务未连接";
             if (!lastTime.isEmpty()) status += "\n上次成功连接于 " + lastTime;
             String code = history.getString(EmbeddedPublicProvider.LAST_FAILURE, "");
             for (StartFailure failure : StartFailure.values()) {
@@ -189,7 +189,7 @@ public final class EmbeddedSetupActivity extends Activity {
         }
         if (pairButton != null) {
             pairButton.setEnabled(idle && !ready && !pending);
-            startButton.setText(ready ? "已连接 · 选择查找目录" : "授权并启动公开媒体服务");
+            startButton.setText(ready ? "已连接 · 选择查找目录" : "授权并启动内置媒体服务");
             startButton.setEnabled(idle && !pending);
             pairPort.setEnabled(idle && !ready && !pending);
             code.setEnabled(idle && !ready && !pending);
@@ -332,7 +332,7 @@ public final class EmbeddedSetupActivity extends Activity {
         void stop() {
             cancel();
             EmbeddedPublicProvider.stop();
-            message = "公开媒体服务已停止。";
+            message = "内置媒体服务已停止。";
             paint();
         }
 

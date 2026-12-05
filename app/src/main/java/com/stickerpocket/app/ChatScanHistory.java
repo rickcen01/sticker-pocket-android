@@ -7,8 +7,8 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-/** User-selected reference points for the two WeChat sources. No file names or chat contents. */
-final class WechatScanHistory {
+/** Per-app, per-collection reference points. Contains no media paths or message contents. */
+final class ChatScanHistory {
     static final class Reference {
         final long time;
         final Set<String> revisions;
@@ -20,20 +20,20 @@ final class WechatScanHistory {
 
     private final SharedPreferences reference, savedFiles;
 
-    WechatScanHistory(Context app, boolean publicImages) {
-        String source = publicImages ? "public_images" : "cached_animations";
+    ChatScanHistory(Context app, ChatMediaSource mediaSource, boolean publicImages) {
+        String source = mediaSource.historyKey(publicImages);
         reference = app.getSharedPreferences("scan_reference_" + source, Context.MODE_PRIVATE);
         savedFiles = app.getSharedPreferences("scan_collections_" + source, Context.MODE_PRIVATE);
     }
 
     Reference read() {
-        synchronized (WechatScanHistory.class) {
+        synchronized (ChatScanHistory.class) {
             return new Reference(reference.getLong("time", 0), reference.getStringSet("revisions", Collections.emptySet()));
         }
     }
 
     Reference record(Set<String> revisions, boolean onlyIfMissing) {
-        synchronized (WechatScanHistory.class) {
+        synchronized (ChatScanHistory.class) {
             if (onlyIfMissing && reference.contains("time")) return read();
             long now = System.currentTimeMillis();
             Set<String> copy = new HashSet<>(revisions);

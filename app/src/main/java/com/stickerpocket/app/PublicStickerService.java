@@ -2,9 +2,10 @@ package com.stickerpocket.app;
 
 import android.os.Process;
 
+import java.util.Collections;
 import java.util.List;
 
-/** The built-in UserService exposes only these public media locations. */
+/** Owner-bound reader for the fixed public albums and the three external media caches. */
 public final class PublicStickerService extends ScopedGifFiles {
     public PublicStickerService(int ownerUid) {
         super(ownerUid);
@@ -12,14 +13,13 @@ public final class PublicStickerService extends ScopedGifFiles {
     }
 
     @Override String sourceFolder(String source) {
+        ChatMediaSource app = ChatMediaSource.forCache(source);
+        if (app != null) return app.cacheDirectory;
         return PublicMediaFolder.directoryFor(source);
     }
 
     @Override List<String> publicFolders(String source) {
-        return PublicMediaFolder.directoriesFor(source);
-    }
-
-    @Override boolean includesOriginalImages(String source) {
-        return PublicMediaFolder.WECHAT_ORIGINALS.id.equals(source);
+        return ChatMediaSource.forCache(source) == null
+                ? PublicMediaFolder.directoriesFor(source) : Collections.emptyList();
     }
 }

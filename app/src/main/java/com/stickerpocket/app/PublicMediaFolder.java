@@ -15,7 +15,11 @@ enum PublicMediaFolder {
     DOUYIN("public-douyin", "抖音公开媒体", "Android/media/com.ss.android.ugc.aweme", "DCIM/Douyin"),
     WECHAT_ORIGINALS("public-wechat-originals", "微信全部可读原图",
             "Android/media/com.tencent.mm", "Pictures/WeiXin", "Download/WeiXin",
-            "tencent/MicroMsg/WeiXin", "Movies/WeiXin");
+            "tencent/MicroMsg/WeiXin", "Movies/WeiXin"),
+    QQ_ORIGINALS("public-qq-originals", "QQ 公开图片", "Android/media/com.tencent.mobileqq",
+            "Pictures/QQ", "Download/QQ"),
+    DOUYIN_ORIGINALS("public-douyin-originals", "抖音公开图片", "Android/media/com.ss.android.ugc.aweme",
+            "DCIM/Douyin", "Pictures/Douyin");
 
     final String id, label;
     private final List<String> directories;

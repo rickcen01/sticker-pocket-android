@@ -29,7 +29,7 @@ def main():
                         "-d", classes, source / "FrameProbe.java", source / "GifFrameProbe.java", source / "LocalGifInput.java",
                         source / "OriginalImage.java", source / "WebpFrameProbe.java",
                         source / "PngFrameProbe.java", source / "RecentImageFiles.java", source / "ChatSources.java",
-                        source / "LocalDocumentScope.java", source / "PublicMediaFolder.java",
+                        source / "LocalDocumentScope.java", source / "PublicMediaFolder.java", source / "ChatMediaSource.java",
                         *(root / "tests" / (name + ".java") for name in tests)], check=True)
         for name in tests:
             subprocess.run([jdk_tool("java"), "-cp", classes,

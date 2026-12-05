@@ -55,8 +55,8 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
     // Only the embedded public service supplies a group of fixed, shared-storage roots.
     List<String> publicFolders(String source) { return Collections.emptyList(); }
 
-    boolean includesOriginalImages(String source) { return false; }
-    boolean includesWechatAnimations(String source) { return false; }
+    boolean includesOriginalImages(String source) { return ChatMediaSource.forOriginals(source) != null; }
+    boolean includesCachedAnimations(String source) { return ChatMediaSource.forCache(source) != null; }
 
     private void checkCaller() {
         if (clientUid >= 0 && Binder.getCallingUid() != clientUid) {
@@ -85,7 +85,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             // A UserService is not an Android app process and has no usable StorageManager context.
             Path storage = Paths.get("/sdcard").toRealPath();
             Scan scan = new Scan(storage, folders, publicSource, includesOriginalImages(source),
-                    includesWechatAnimations(source), owner, animatedOnly, modifiedSinceMillis);
+                    includesCachedAnimations(source), owner, animatedOnly, modifiedSinceMillis);
             String token = UUID.randomUUID().toString();
             sessions.put(token, scan);
             return token;
@@ -97,7 +97,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
 
     @Override public synchronized Bundle nextPage(String token) {
         Scan scan = require(token);
-        Page page = new Page(scan.mode == OriginalImage.Search.WECHAT_ANIMATIONS);
+        Page page = new Page(scan.mode != OriginalImage.Search.GIF_ONLY);
         int visitLimit = scan.examined + PAGE_VISITS;
         int blockLimit = scan.blocks + PAGE_BLOCKS;
         long deadline = SystemClock.elapsedRealtime() + PAGE_MS;
@@ -134,7 +134,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
         try {
             Scan scan = require(token);
             Candidate selected = scan.matches.get(id);
-            if (destination == null || scan.mode != OriginalImage.Search.WECHAT_ANIMATIONS || selected == null
+            if (destination == null || scan.mode != OriginalImage.Search.CACHED_ANIMATIONS || selected == null
                     || !OriginalImage.PNG.equals(selected.mime) || !selected.hasTrailer()
                     || selected.nativeDigest == null || selected.nativeLength <= 0 || selected.size > MAX_BYTES) return false;
             FileDescriptor output = destination.getFileDescriptor();
@@ -267,13 +267,13 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
         Pending pending;
         boolean limited, depthLimited;
 
-        Scan(Path storage, List<String> folders, boolean publicSource, boolean originals, boolean wechatAnimations,
+        Scan(Path storage, List<String> folders, boolean publicSource, boolean originals, boolean cachedAnimations,
              int owner, boolean animatedOnly, long modifiedSince) throws IOException {
             displayRoot = publicSource ? storage : storage.resolve(folders.get(0));
             this.owner = owner;
             mode = originals ? OriginalImage.Search.PUBLIC_ORIGINALS
-                    : wechatAnimations ? OriginalImage.Search.WECHAT_ANIMATIONS : OriginalImage.Search.GIF_ONLY;
-            recent = originals || wechatAnimations ? new RecentImageFiles<>(MAX_MATCHES,
+                    : cachedAnimations ? OriginalImage.Search.CACHED_ANIMATIONS : OriginalImage.Search.GIF_ONLY;
+            recent = originals || cachedAnimations ? new RecentImageFiles<>(MAX_MATCHES,
                     Comparator.comparingLong((Candidate c) -> c.modifiedSeconds).thenComparingLong(c -> c.modifiedNs)
                             .reversed().thenComparing(c -> c.path)) : null;
             this.animatedOnly = animatedOnly;
@@ -344,7 +344,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
                         Candidate candidate = new Candidate(path, stat, mime);
                         // Most cache PNGs are static. The frame reader can reject them at the
                         // first IDAT, before the system allocates and decodes a sampled bitmap.
-                        boolean decodeAfterProbe = mode == OriginalImage.Search.WECHAT_ANIMATIONS
+                        boolean decodeAfterProbe = mode == OriginalImage.Search.CACHED_ANIMATIONS
                                 && OriginalImage.PNG.equals(mime);
                         if (mode != OriginalImage.Search.GIF_ONLY && !decodeAfterProbe && !decodable(fd, candidate)) {
                             skipped++;
@@ -391,7 +391,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
                 }
             } catch (PngFrameProbe.InvalidAnimation invalid) {
                 unverified++;
-                if (mode == OriginalImage.Search.WECHAT_ANIMATIONS && pending.sameFile()) {
+                if (mode == OriginalImage.Search.CACHED_ANIMATIONS && pending.sameFile()) {
                     apngFailures.add(invalid.reason);
                 }
             } catch (IOException | ErrnoException | SecurityException e) {
@@ -612,7 +612,7 @@ abstract class ScopedGifFiles extends IStickerFiles.Stub {
             if (scan.openedRoots == 0) status = "所选来源的目录均不存在或不可读。";
             else if (scan.limited) status = "已到本次查找上限，目录尚未查完。";
             else if (!done) status = "本页已查完，可继续查找。";
-            else if (scan.matches.isEmpty() && scan.mode == OriginalImage.Search.WECHAT_ANIMATIONS) status = "所选目录中没有符合条件的 GIF、多帧 WebP 或 APNG。";
+            else if (scan.matches.isEmpty() && scan.mode == OriginalImage.Search.CACHED_ANIMATIONS) status = "所选目录中没有符合条件的 GIF、多帧 WebP 或 APNG。";
             else if (scan.matches.isEmpty() && scan.mode == OriginalImage.Search.PUBLIC_ORIGINALS) status = "所选公开目录中没有符合条件的可读原图。";
             else if (scan.matches.isEmpty()) status = scan.animatedOnly || scan.modifiedSince > 0
                     ? "该目录中未找到符合筛选条件的 GIF 原件。" : "该目录中未找到可读的 GIF 原件。";

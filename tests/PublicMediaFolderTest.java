@@ -12,7 +12,9 @@ public final class PublicMediaFolderTest {
                 "public-wechat-originals", List.of("Android/media/com.tencent.mm", "Pictures/WeiXin", "Download/WeiXin",
                         "tencent/MicroMsg/WeiXin", "Movies/WeiXin"),
                 "public-qq", List.of("Android/media/com.tencent.mobileqq", "Pictures/QQ"),
-                "public-douyin", List.of("Android/media/com.ss.android.ugc.aweme", "DCIM/Douyin"));
+                "public-douyin", List.of("Android/media/com.ss.android.ugc.aweme", "DCIM/Douyin"),
+                "public-qq-originals", List.of("Android/media/com.tencent.mobileqq", "Pictures/QQ", "Download/QQ"),
+                "public-douyin-originals", List.of("Android/media/com.ss.android.ugc.aweme", "DCIM/Douyin", "Pictures/Douyin"));
         if (expected.size() != PublicMediaFolder.values().length) throw new AssertionError("Source count changed");
         for (PublicMediaFolder folder : PublicMediaFolder.values()) {
             List<String> actual = PublicMediaFolder.directoriesFor(folder.id);
@@ -32,6 +34,22 @@ public final class PublicMediaFolderTest {
                 PublicMediaFolder.directoriesFor(invalid);
                 throw new AssertionError("Accepted an unlisted source");
             } catch (IllegalArgumentException unknown) { }
+        }
+        java.util.Set<String> histories = new java.util.HashSet<>();
+        for (ChatMediaSource app : ChatMediaSource.values()) {
+            if (ChatMediaSource.forId(app.id) != app || ChatMediaSource.forCache(app.cacheId) != app
+                    || ChatMediaSource.forOriginals(app.originals.id) != app
+                    || !app.cacheDirectory.equals("Android/data/" + app.packageName)
+                    || !histories.add(app.historyKey(true)) || !histories.add(app.historyKey(false))) {
+                throw new AssertionError("Source scopes and history must stay distinct: " + app.id);
+            }
+        }
+        if (!ChatMediaSource.WECHAT.historyKey(true).equals("public_images")
+                || !ChatMediaSource.WECHAT.historyKey(false).equals("cached_animations"))
+            throw new AssertionError("Existing WeChat history must survive upgrades");
+        for (String invalid : new String[]{null, "", "qq", "wechat-animations/..", "douyin-animations/sub",
+                "Android/data/com.tencent.mm", "public-wechat-originals", "/data/user/0/com.tencent.mm"}) {
+            if (ChatMediaSource.forCache(invalid) != null) throw new AssertionError("Unlisted cache source");
         }
         List<String> aliases = PublicMediaFolder.albumSpellings("tencent/MicroMsg/WeiXin");
         if (!aliases.contains("Tencent/MicroMsg/WeiXin") || !aliases.contains("tencent/MicroMsg/Weixin")
@@ -60,6 +78,6 @@ public final class PublicMediaFolderTest {
         if (PublicMediaFolder.openAlbum("Pictures/WeiXin", true, spelling -> { throw new SecurityException(); }) != null) {
             throw new AssertionError("A wholly inaccessible album must be reported as unavailable");
         }
-        System.out.println("PASS: embedded service accepts only its public media source identifiers");
+        System.out.println("PASS: public album and external cache identifiers, app-specific history and legacy migration");
     }
 }

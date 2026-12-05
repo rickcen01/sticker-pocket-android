@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
-/** Explicit, blocking operations for this installation's local public-media reader. */
+/** Explicit, blocking operations for this installation's local media reader. */
 public final class LocalActivation {
     private static final String OWNER = "com.stickerpocket.app";
     private static final ReentrantLock OPERATION = new ReentrantLock();
@@ -39,7 +39,7 @@ public final class LocalActivation {
         CONNECT("未能连上本机无线调试端口。请确认无线调试已开启，并重新填写无线调试主页上的连接端口。"),
         SESSION("已连上本机端口，但无线调试安全会话或服务交接未完成。请核对主页的连接端口，并确认系统仍保留本机配对。"),
         SESSION_TIMEOUT("已连上本机端口，等待无线调试安全会话或服务交接超时。请保持无线调试开启后重试。"),
-        HANDOFF_TIMEOUT("等待公开媒体服务握手超时。请确认无线调试仍开启，并重新核对主页的连接端口。");
+        HANDOFF_TIMEOUT("等待内置媒体服务握手超时。请确认无线调试仍开启，并重新核对主页的连接端口。");
 
         public final String message;
         StartFailure(String message) { this.message = message; }

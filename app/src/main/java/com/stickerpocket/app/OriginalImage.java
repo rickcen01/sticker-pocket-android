@@ -6,7 +6,7 @@ final class OriginalImage {
     private static final byte[] PNG_SIGNATURE = {(byte) 137, 80, 78, 71, 13, 10, 26, 10};
 
     enum Search {
-        GIF_ONLY, PUBLIC_ORIGINALS, WECHAT_ANIMATIONS;
+        GIF_ONLY, PUBLIC_ORIGINALS, CACHED_ANIMATIONS;
 
         boolean accepts(String mime, boolean moving) {
             if (GIF.equals(mime)) return true;
@@ -16,11 +16,11 @@ final class OriginalImage {
 
         boolean needsFrameStructure(String mime, boolean moving) {
             if (GIF.equals(mime)) return moving || this != GIF_ONLY;
-            return WEBP.equals(mime) || PNG.equals(mime) && (moving || this == WECHAT_ANIMATIONS);
+            return WEBP.equals(mime) || PNG.equals(mime) && (moving || this == CACHED_ANIMATIONS);
         }
 
         boolean requiresMultipleFrames(String mime, boolean moving) {
-            return moving || this == WECHAT_ANIMATIONS && (WEBP.equals(mime) || PNG.equals(mime));
+            return moving || this == CACHED_ANIMATIONS && (WEBP.equals(mime) || PNG.equals(mime));
         }
     }
 

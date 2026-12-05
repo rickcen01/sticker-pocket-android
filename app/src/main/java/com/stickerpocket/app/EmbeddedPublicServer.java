@@ -27,7 +27,7 @@ import android.util.Log;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 
-/** Fixed app_process entrypoint for an explicitly authorized, primary-user, public-media session. */
+/** Fixed app_process entrypoint for an explicitly authorized, primary-user media reader session. */
 public final class EmbeddedPublicServer {
     private static final String HOST = "com.stickerpocket.app";
     private static final String CLASS = "com.stickerpocket.app.PublicStickerService";

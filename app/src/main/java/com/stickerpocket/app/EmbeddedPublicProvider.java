@@ -57,7 +57,7 @@ public final class EmbeddedPublicProvider extends ContentProvider {
                 || activity.isFinishing() || !activity.hasWindowFocus()) {
             throw new IllegalStateException("请在前台设置页点按启动。");
         }
-        if (isReady()) throw new IllegalStateException("公共图片服务已启动。");
+        if (isReady()) throw new IllegalStateException("内置媒体服务已启动。");
         clearPending();
         pending = new byte[32];
         random.nextBytes(pending);
