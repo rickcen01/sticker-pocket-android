@@ -40,8 +40,8 @@ final class FloatingStickerPanel extends LinearLayout {
     private final FrameLayout body;
     private final GridView grid;
     private final TextView title, hint, empty;
-    private final Button back, multi, batchSend;
-    private final LinearLayout shortcuts;
+    private final Button back, multi, batchSend, batchConvert;
+    private final LinearLayout shortcuts, batchActions;
     private final Tiles tiles;
     private final int tileSize;
     private ScrollView sheet;
@@ -119,7 +119,13 @@ final class FloatingStickerPanel extends LinearLayout {
         batchSend = button(host, "", PURPLE, WHITE, v -> {
             if (QuickSend.shareOriginals(host, selection.items())) host.foldPanel();
         });
-        addView(batchSend, gap(host, -1, -2, 5));
+        batchActions = new LinearLayout(host);
+        batchConvert = button(host, "转为 GIF", LILAC, PURPLE, v -> {
+            if (GifConvertActivity.open(host, selection.items())) host.foldPanel();
+        });
+        batchActions.addView(batchConvert, new LayoutParams(0, -2, 1));
+        batchActions.addView(batchSend, new LayoutParams(0, -2, 1));
+        addView(batchActions, gap(host, -1, -2, 5));
         updateCollection();
     }
 
@@ -168,10 +174,11 @@ final class FloatingStickerPanel extends LinearLayout {
             title.setText(selecting ? "选择表情" : noItems ? "我的表情" : "我的表情 · " + library.items.size());
             multi.setText(selecting ? "取消" : "多选");
             multi.setVisibility(noItems && !selecting ? GONE : VISIBLE);
-            if (!sending) hint.setText(selecting ? "按点选顺序，将原件一次分享到目标应用。" : host.sendHint());
+            if (!sending) hint.setText(selecting ? "按顺序点选，可转成 GIF 或分享原件。" : host.sendHint());
             batchSend.setText("发送所选（" + selection.size() + "）");
             batchSend.setEnabled(selection.size() > 0);
-            batchSend.setVisibility(selecting ? VISIBLE : GONE);
+            batchConvert.setEnabled(selection.size() > 0);
+            batchActions.setVisibility(selecting ? VISIBLE : GONE);
             shortcuts.setVisibility(selecting ? GONE : VISIBLE);
             empty.setVisibility(noItems ? VISIBLE : GONE);
             grid.setVisibility(noItems ? GONE : VISIBLE);
@@ -208,7 +215,7 @@ final class FloatingStickerPanel extends LinearLayout {
         hint.setVisibility(GONE);
         shortcuts.setVisibility(GONE);
         multi.setVisibility(GONE);
-        batchSend.setVisibility(GONE);
+        batchActions.setVisibility(GONE);
         back.setVisibility(VISIBLE);
         back.setEnabled(true);
         title.setText(label);
@@ -258,6 +265,9 @@ final class FloatingStickerPanel extends LinearLayout {
             sheetButton(menu, "在当前应用选会话", () -> host.shareCurrent(item));
         }
         sheetButton(menu, "系统分享", () -> host.shareSticker(item));
+        sheetButton(menu, "转为 GIF", () -> {
+            if (GifConvertActivity.open(host, java.util.Collections.singletonList(item))) host.foldPanel();
+        });
         sheetButton(menu, "保存原件到相册", () -> host.saveSticker(item));
         sheetButton(menu, "图片键盘设置", host::keyboardSettings);
     }

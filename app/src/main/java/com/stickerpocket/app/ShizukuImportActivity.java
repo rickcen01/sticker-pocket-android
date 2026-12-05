@@ -99,6 +99,7 @@ public final class ShizukuImportActivity extends Activity {
     private boolean resumed;
     private ChatMediaSource chatApp;
     private Button scanAction, hitDirectories, switchSource, shareCollected;
+    private LinearLayout collectedActions;
     private TextView readerStatus;
     private TextView comparison;
     private CheckBox changesOnly;
@@ -404,7 +405,11 @@ public final class ShizukuImportActivity extends Activity {
         outcome.setGravity(Gravity.CENTER);
         footer.addView(outcome);
         shareCollected = button(this, "分享刚收藏的原件", LILAC, PURPLE, v -> QuickSend.shareOriginals(this, session.lastCollected));
-        footer.addView(shareCollected, -1, -2);
+        collectedActions = new LinearLayout(this);
+        collectedActions.addView(button(this, "转为 GIF", LILAC, PURPLE,
+                v -> GifConvertActivity.open(this, session.lastCollected)), new LinearLayout.LayoutParams(0, -2, 1));
+        collectedActions.addView(shareCollected, new LinearLayout.LayoutParams(0, -2, 2));
+        footer.addView(collectedActions, -1, -2);
         LinearLayout navigation = new LinearLayout(this);
         navigation.setGravity(Gravity.CENTER_VERTICAL);
         previous = button(this, "上一页", WHITE, PURPLE, v -> changePage(-1));
@@ -536,7 +541,7 @@ public final class ShizukuImportActivity extends Activity {
         outcome.setText(session.batchNote);
         int shareCount = session.lastCollected.size();
         shareCollected.setText(shareCount > 1 ? "分享这批原件（" + shareCount + "）" : "分享刚收藏的原件");
-        shareCollected.setVisibility(shareCount > 0 && !session.collecting ? View.VISIBLE : View.GONE);
+        collectedActions.setVisibility(shareCount > 0 && !session.collecting ? View.VISIBLE : View.GONE);
         outcome.setVisibility(session.batchNote.isEmpty() ? View.GONE : View.VISIBLE);
         int pageCount = session.pageCount();
         position.setText("第 " + (pageCount == 0 ? 0 : session.page + 1) + " / " + pageCount

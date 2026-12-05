@@ -106,6 +106,9 @@ final class StickerPreview {
         LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
         right.leftMargin = dp(activity, 8);
         actions.addView(export, right);
+        body.addView(button(activity, "转为 GIF", LILAC, PURPLE, v -> {
+            if (GifConvertActivity.open(activity, java.util.Collections.singletonList(item))) dialog.dismiss();
+        }), gap(activity, -1, -2, 6));
         body.addView(button(activity, "移除收藏", PAPER, MUTED, v -> activity.delete(item, dialog::dismiss)),
                 gap(activity, -1, -2, 2));
         dialog.setContentView(scroll);

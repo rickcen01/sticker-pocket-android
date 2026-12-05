@@ -28,6 +28,7 @@
         <activity android:name=".QuickConnectActivity" android:exported="false" android:launchMode="singleTop"/>
         <receiver android:name=".QuickConnectActivity$PairReply" android:exported="false"/>
         <activity android:name=".ShizukuImportActivity" android:exported="false"/>
+        <activity android:name=".GifConvertActivity" android:exported="false"/>
         <activity android:name=".WechatHeartsActivity" android:exported="false"/>
         <activity android:name=".UpdateActivity" android:exported="false"/>
         <activity android:name=".KeyboardSetupActivity" android:exported="false"

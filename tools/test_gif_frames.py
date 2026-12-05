@@ -23,10 +23,11 @@ def main():
     root = Path(__file__).resolve().parents[1]
     source = root / "app/src/main/java/com/stickerpocket/app"
     tests = ["GifFrameProbeTest", "LocalGifInputTest", "PublicMediaFolderTest", "OriginalImageTest",
-             "RecentImageFilesTest", "PngFrameProbeTest", "ChatSourcesTest"]
+             "RecentImageFilesTest", "PngFrameProbeTest", "ChatSourcesTest", "GifWriterTest"]
     with tempfile.TemporaryDirectory(prefix="sticker-gif-test-") as classes:
         subprocess.run([jdk_tool("javac"), "--release", "17", "-encoding", "UTF-8",
-                        "-d", classes, source / "FrameProbe.java", source / "GifFrameProbe.java", source / "LocalGifInput.java",
+                        "-d", classes, source / "FrameProbe.java", source / "GifFrameProbe.java", source / "GifWriter.java",
+                        source / "LocalGifInput.java",
                         source / "OriginalImage.java", source / "WebpFrameProbe.java",
                         source / "PngFrameProbe.java", source / "RecentImageFiles.java", source / "ChatSources.java",
                         source / "LocalDocumentScope.java", source / "PublicMediaFolder.java", source / "ChatMediaSource.java",

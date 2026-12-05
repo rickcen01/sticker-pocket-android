@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
     private final StickerSelection selection = new StickerSelection();
     private boolean selecting;
     private LinearLayout batchBar;
-    private Button batchSend;
+    private Button batchSend, batchConvert;
     private Runnable removeBatchBack;
 
     @Override public void onCreate(Bundle saved) {
@@ -90,6 +90,8 @@ public class MainActivity extends Activity {
         batchBar = new LinearLayout(this);
         pad(batchBar, 14, 4, 14, 6);
         batchBar.addView(button(this, "取消", PAPER, PURPLE, v -> endSelection()));
+        batchConvert = button(this, "转为 GIF", LILAC, PURPLE, v -> GifConvertActivity.open(this, selection.items()));
+        batchBar.addView(batchConvert, new LinearLayout.LayoutParams(0, -2, 1));
         batchSend = button(this, "", PURPLE, WHITE, v -> QuickSend.shareOriginals(this, selection.items()));
         batchBar.addView(batchSend, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(batchBar, -1, -2);
@@ -335,6 +337,7 @@ public class MainActivity extends Activity {
         batchBar.setVisibility(selecting ? View.VISIBLE : View.GONE);
         batchSend.setText("发送所选（" + selection.size() + "）");
         batchSend.setEnabled(selection.size() > 0 && !all.isEmpty());
+        batchConvert.setEnabled(batchSend.isEnabled());
         rows.notifyDataSetChanged();
     }
 

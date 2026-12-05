@@ -1,9 +1,9 @@
 {
-  "version": "1.9.0",
-  "notes": "抖音默认合并扫描外部缓存和公开图片，列出静态图、动图及本机可解码的 HEIF/AVIF 原件，可切换只看动图。收藏库和悬浮球支持多选并按点选顺序一次分享，扫描后也可分享整批已收藏的原件。",
+  "version": "1.10.0",
+  "notes": "新增单张和多选转为 GIF。动态 GIF 直接用原件，动态 WebP、APNG 按帧转换，静态图可选轻微缩放。转换后可批量分享 GIF、逐张分享给微信，或保存到相册后在微信爱心面板添加。",
   "android": {
-    "versionCode": 17,
-    "sha256": "9df67acc073f77643f689935167ba57fd9dbafceae7ae1fbc1a736b93778eac8",
-    "url": "1.9.0/StickerPocket.apk"
+    "versionCode": 18,
+    "sha256": "80c3c0714fabb23c134fed7361325ee58df280d036507146bfc0d0d306ce82a4",
+    "url": "1.10.0/StickerPocket.apk"
   }
 }
